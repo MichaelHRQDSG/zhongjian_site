@@ -916,7 +916,7 @@ const AudioPlayerList = ({ audios, primary, enterpriseSlug = '' }) => {
               <div
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => e.stopPropagation()}
-                style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 14, displayItems: 'end', display: 'grid' }}
+                style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 14, alignItems: 'end', display: 'grid' }}
               >
                 <input
                   type="range"
