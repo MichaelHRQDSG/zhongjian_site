@@ -748,12 +748,14 @@ const AudioPlayerList = ({ audios, primary, enterpriseSlug = '' }) => {
   const [playing, setPlaying] = React.useState(false);
   const [progress, setProgress] = React.useState(0); // 0-1
   const audioRef = React.useRef(null);
+  const seekingRef = React.useRef(false);
 
   React.useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     const track = audios[currentIdx];
     const onTime = () => {
+      if (seekingRef.current) return;
       if (el.duration) setProgress(el.currentTime / el.duration);
     };
     // 企业专属首页：播放 / 听完回传到企业定制数据管理（普通首页 enterpriseSlug 为空，不上报）
@@ -820,8 +822,56 @@ const AudioPlayerList = ({ audios, primary, enterpriseSlug = '' }) => {
     }
   }, [currentIdx]);
 
+  const seekPercent = `${Math.max(0, Math.min(100, (Number.isFinite(progress) ? progress : 0) * 100))}%`;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 2, position: 'relative' }}>
+      <style>{`
+        .gxa-home-audio-seek {
+          width: 100%;
+          height: 14px;
+          margin: 0;
+          padding: 0;
+          cursor: pointer;
+          appearance: none;
+          -webkit-appearance: none;
+          background: transparent;
+          accent-color: #fff;
+        }
+        .gxa-home-audio-seek::-webkit-slider-runnable-track {
+          height: 2px;
+          border-radius: 1px;
+          background: linear-gradient(to right, #fff 0%, #fff var(--seek, 0%), rgba(255,255,255,.15) var(--seek, 0%), rgba(255,255,255,.15) 100%);
+        }
+        .gxa-home-audio-seek::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 10px;
+          height: 10px;
+          margin-top: -4px;
+          border-radius: 50%;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(15,46,95,.18);
+        }
+        .gxa-home-audio-seek::-moz-range-track {
+          height: 2px;
+          border-radius: 1px;
+          background: rgba(255,255,255,.15);
+        }
+        .gxa-home-audio-seek::-moz-range-progress {
+          height: 2px;
+          border-radius: 1px;
+          background: #fff;
+        }
+        .gxa-home-audio-seek::-moz-range-thumb {
+          width: 10px;
+          height: 10px;
+          border: none;
+          border-radius: 50%;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(15,46,95,.18);
+        }
+      `}</style>
       {/* 只在选中时渲染 audio 元素，避免空 src 触发资源加载错误 */}
       {currentIdx >= 0 && (
         <audio ref={audioRef} src={audios[currentIdx].src} preload="auto"/>
@@ -859,12 +909,36 @@ const AudioPlayerList = ({ audios, primary, enterpriseSlug = '' }) => {
                 {a.title}
                 {isPlaying && <PlayingBars/>}
               </div>
-              <div style={{ fontSize: 11, opacity: .7, marginTop: 3 }}>{a.series} · {a.dur} · {a.plays} 播放</div>
+              <div style={{ fontSize: 11, opacity: .7, marginTop: 3 }}>{a.series} · {a.dur}</div>
             </div>
-            {/* 进度条 */}
+            {/* 可调节进度条：拖动/点击跳转，不触发整行播放切换 */}
             {active && (
-              <div style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 2, background: 'rgba(255,255,255,.15)', borderRadius: 1, overflow: 'hidden' }}>
-                <div style={{ width: `${progress * 100}%`, height: '100%', background: '#fff', transition: 'width .2s' }}/>
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{ position: 'absolute', bottom: 0, left: 12, right: 12, height: 14, displayItems: 'end', display: 'grid' }}
+              >
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.001}
+                  value={Number.isFinite(progress) ? progress : 0}
+                  aria-label="调节播放进度"
+                  onPointerDown={() => { seekingRef.current = true; }}
+                  onPointerUp={() => { seekingRef.current = false; }}
+                  onPointerCancel={() => { seekingRef.current = false; }}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setProgress(next);
+                    const media = audioRef.current;
+                    if (media && Number.isFinite(media.duration) && media.duration > 0) {
+                      media.currentTime = next * media.duration;
+                    }
+                  }}
+                  className="gxa-home-audio-seek"
+                  style={{ ['--seek']: seekPercent }}
+                />
               </div>
             )}
           </div>

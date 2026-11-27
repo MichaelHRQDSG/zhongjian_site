@@ -73,12 +73,14 @@ function FullAudioPlayer({
   const [playing, setPlaying] = React.useState(false);
   const [progress, setProgress] = React.useState(0);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const seekingRef = React.useRef(false);
 
   React.useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     const track = audios[currentIdx];
     const onTime = () => {
+      if (seekingRef.current) return;
       if (el.duration) setProgress(el.currentTime / el.duration);
     };
     const onPlay = () => {
@@ -155,8 +157,56 @@ function FullAudioPlayer({
     }
   }, [currentIdx, playing]);
 
+  const seekPercent = `${Math.max(0, Math.min(100, (Number.isFinite(progress) ? progress : 0) * 100))}%`;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, position: 'relative' }}>
+      <style>{`
+        .gxa-audio-seek {
+          width: 100%;
+          height: 14px;
+          margin: 0;
+          padding: 0;
+          cursor: pointer;
+          appearance: none;
+          -webkit-appearance: none;
+          background: transparent;
+          accent-color: #fff;
+        }
+        .gxa-audio-seek::-webkit-slider-runnable-track {
+          height: 2px;
+          border-radius: 1px;
+          background: linear-gradient(to right, #fff 0%, #fff var(--seek, 0%), rgba(255,255,255,.15) var(--seek, 0%), rgba(255,255,255,.15) 100%);
+        }
+        .gxa-audio-seek::-webkit-slider-thumb {
+          -webkit-appearance: none;
+          appearance: none;
+          width: 10px;
+          height: 10px;
+          margin-top: -4px;
+          border-radius: 50%;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(15,46,95,.18);
+        }
+        .gxa-audio-seek::-moz-range-track {
+          height: 2px;
+          border-radius: 1px;
+          background: rgba(255,255,255,.15);
+        }
+        .gxa-audio-seek::-moz-range-progress {
+          height: 2px;
+          border-radius: 1px;
+          background: #fff;
+        }
+        .gxa-audio-seek::-moz-range-thumb {
+          width: 10px;
+          height: 10px;
+          border: none;
+          border-radius: 50%;
+          background: #fff;
+          box-shadow: 0 0 0 2px rgba(15,46,95,.18);
+        }
+      `}</style>
       {currentIdx >= 0 && (
         <audio ref={audioRef} src={audios[currentIdx].src} preload="auto" />
       )}
@@ -211,15 +261,39 @@ function FullAudioPlayer({
                 {isPlaying && <PlayingBars />}
               </div>
               <div style={{ fontSize: 12, opacity: 0.75, marginTop: 4 }}>
-                {a.series} · {a.dur} · {a.plays} 播放
+                {a.series} · {a.dur}
               </div>
               {a.desc && (
                 <div style={{ fontSize: 13, opacity: 0.85, marginTop: 8, lineHeight: 1.6 }}>{a.desc}</div>
               )}
             </div>
             {active && (
-              <div style={{ position: 'absolute', bottom: 0, left: 14, right: 14, height: 2, background: 'rgba(255,255,255,.15)', borderRadius: 1, overflow: 'hidden' }}>
-                <div style={{ width: `${progress * 100}%`, height: '100%', background: '#fff', transition: 'width .2s' }} />
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{ position: 'absolute', bottom: 0, left: 14, right: 14, height: 14, displayItems: 'end', display: 'grid' }}
+              >
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.001}
+                  value={Number.isFinite(progress) ? progress : 0}
+                  aria-label="调节播放进度"
+                  onPointerDown={() => { seekingRef.current = true; }}
+                  onPointerUp={() => { seekingRef.current = false; }}
+                  onPointerCancel={() => { seekingRef.current = false; }}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setProgress(next);
+                    const media = audioRef.current;
+                    if (media && Number.isFinite(media.duration) && media.duration > 0) {
+                      media.currentTime = next * media.duration;
+                    }
+                  }}
+                  className="gxa-audio-seek"
+                  style={{ ['--seek']: seekPercent } as React.CSSProperties}
+                />
               </div>
             )}
           </div>
