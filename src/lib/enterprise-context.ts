@@ -51,6 +51,11 @@ export function onboardingHrefFromEnterpriseSlug(slug?: string | null): string {
   return value ? `/${value}/onboarding` : "/onboarding";
 }
 
+export function adminHrefFromEnterpriseSlug(slug?: string | null): string {
+  const value = normalizeEnterpriseSlug(slug);
+  return value ? `/${value}/admin` : "/";
+}
+
 export function readEnterpriseSlug(
   searchParams?:
     | URLSearchParams
@@ -96,8 +101,13 @@ export function withEnterpriseQuery(
   const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
   const query = queryIndex >= 0 ? withoutHash.slice(queryIndex + 1) : "";
 
-  // 已是企业首页或企业测评路径，不再叠 query
-  if (path === `/${slug}` || path === `/${slug}/onboarding`) {
+  // 已是企业首页、企业测评或企业管理后台路径，不再叠 query
+  if (
+    path === `/${slug}` ||
+    path === `/${slug}/onboarding` ||
+    path === `/${slug}/admin` ||
+    path.startsWith(`/${slug}/admin/`)
+  ) {
     return `${path}${hash}`;
   }
 

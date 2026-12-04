@@ -41,13 +41,29 @@ import {
 import { downloadOnboardingReportPdf, isWeChatBrowser } from '@/lib/download-report-pdf';
 import { bandForScore, buildReportVisualModel, formatVisualScore } from '@/lib/report-visual-model';
 import {
+  describeDynamicAnswerIssue,
   getOnboardingQuestionInputType,
   isDynamicQuestionAnswered,
+  isOnboardingMultipleQuestion,
   isOnboardingQuestionRequired,
+  onboardingChoiceEntries,
   onboardingFollowUpValue,
   selectedOnboardingOptionId,
   serializeDynamicQuestionAnswer,
+  setOnboardingMultipleFollowUp,
+  toggleOnboardingMultipleOption,
 } from '@/lib/onboarding-answers';
+import {
+  DEMOGRAPHICS_ANSWER_KEY,
+  areDemographicAnswersComplete,
+  cleanDemographicAnswers,
+  demographicValueIssue,
+  isDemographicValueEmpty,
+  readDemographicAnswers,
+  sameDemographicValue,
+  summarizeDemographicAnswers,
+  withDemographicAnswer,
+} from '@/lib/onboarding-demographics';
 import type { ThemeTweaks } from '@/lib/tokens';
 
 const PROGRESS_SYNC_DEBOUNCE_MS = 1200;
@@ -686,13 +702,15 @@ const OnboardingAssessment = ({
 
   const goto = (s) => { setStep(s); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
+  /** value 也可以是函数：按最新作答计算新值（多选题连续勾选时不会基于过期的作答） */
   const setScaleAnswer = React.useCallback((scaleId, questionKey, value) => {
     setAnswersByScale((current) => {
       const nextForScale = { ...(current[scaleId] || {}) };
-      if (value === undefined) {
+      const resolved = typeof value === 'function' ? value(nextForScale[questionKey]) : value;
+      if (resolved === undefined) {
         delete nextForScale[questionKey];
       } else {
-        nextForScale[questionKey] = value;
+        nextForScale[questionKey] = resolved;
       }
       return {
         ...current,
@@ -715,10 +733,11 @@ const OnboardingAssessment = ({
       const now = new Date().toISOString();
       const draft = current[scaleId] || { attemptId: createSubmissionId(), answers: {}, startedAt: now, savedAt: now };
       const answers = { ...(draft.answers || {}) };
-      if (value === undefined) {
+      const resolved = typeof value === 'function' ? value(answers[questionKey]) : value;
+      if (resolved === undefined) {
         delete answers[questionKey];
       } else {
-        answers[questionKey] = value;
+        answers[questionKey] = resolved;
       }
       return { ...current, [scaleId]: { ...draft, answers, savedAt: now } };
     });
@@ -729,10 +748,15 @@ const OnboardingAssessment = ({
     // 已完成的量表 = 重新作答：空白开始，用单独的本机草稿；之前暂存过的重答则接着答
     const isRetake = completedIdsForUi.includes(id);
     if (isRetake) {
+      // 题目空白开始；答题前的基本信息沿用上一次填写的，开始答题前可以修改
+      const previousDemographics = readDemographicAnswers(answersByScale[id]);
       setRetakeDrafts((current) => {
         if (current[id]) return current;
         const now = new Date().toISOString();
-        return { ...current, [id]: { attemptId: createSubmissionId(), answers: {}, startedAt: now, savedAt: now } };
+        const answers = Object.keys(previousDemographics).length
+          ? { [DEMOGRAPHICS_ANSWER_KEY]: previousDemographics }
+          : {};
+        return { ...current, [id]: { attemptId: createSubmissionId(), answers, startedAt: now, savedAt: now } };
       });
     }
     setRetakeScaleId(isRetake ? id : '');
@@ -741,7 +765,7 @@ const OnboardingAssessment = ({
     setActiveScaleId(scaleId);
     setSubmitError('');
     goto('scale');
-  }, [completedIdsForUi, draftStatusByScale]);
+  }, [answersByScale, completedIdsForUi, draftStatusByScale]);
 
   const openScaleResult = React.useCallback((scaleId) => {
     setActiveScaleId(scaleId);
@@ -784,6 +808,13 @@ const OnboardingAssessment = ({
           });
     return answers;
   }, [answersByScale, retakeDrafts, retakeScaleId]);
+
+  /** 这一轮作答填写的人口学信息（重新作答时取重答草稿里的） */
+  const readScaleDemographics = React.useCallback((scale) => readDemographicAnswers(
+    retakeScaleId && retakeScaleId === scale.id
+      ? retakeDrafts[scale.id]?.answers
+      : answersByScale[scale.id],
+  ), [answersByScale, retakeDrafts, retakeScaleId]);
 
   /** 结束一轮重答：丢掉重答草稿与这一轮的待提交编号 */
   const clearRetakeDraft = React.useCallback((scaleId) => {
@@ -889,6 +920,14 @@ const OnboardingAssessment = ({
       setSubmitError('请先完成量表作答');
       return;
     }
+    // 有人口学题的量表：基本信息随答卷提交，后端据此选用对应的计分方案
+    const demographicQuestions = Array.isArray(scale.demographics) ? scale.demographics : [];
+    const rawDemographics = demographicQuestions.length ? readScaleDemographics(scale) : {};
+    if (demographicQuestions.length && !areDemographicAnswersComplete(demographicQuestions, rawDemographics)) {
+      setSubmitError('请先填写完整答题前的基本信息');
+      return;
+    }
+    const demographicAnswers = cleanDemographicAnswers(demographicQuestions, rawDemographics);
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -928,9 +967,11 @@ const OnboardingAssessment = ({
       // 提交编号：同一轮作答、同一份答案重试时沿用上次的编号，后端按编号去重；
       // 避免“服务器其实已保存、前端却超时报错”后再点提交，多出一份报告
       const pendingMap = readStoredJson(pendingKey, {}) || {};
+      // 改了基本信息也算换了一份答卷（没有人口学题的量表签名与原来一致）
+      const signedPayload = demographicQuestions.length ? { answers, demographicAnswers } : answers;
       const pending = resolveSubmissionId(
         pendingMap[scale.id],
-        submissionSignature(answers, isRetake ? retakeDrafts[scale.id]?.attemptId : null),
+        submissionSignature(signedPayload, isRetake ? retakeDrafts[scale.id]?.attemptId : null),
         createSubmissionId,
       );
       writeStoredJson(pendingKey, { ...pendingMap, [scale.id]: pending });
@@ -943,12 +984,17 @@ const OnboardingAssessment = ({
           assessmentId: scale.id,
           assessmentVersion: Number(scale.version) > 0 ? Number(scale.version) : 1,
           answers,
+          ...(demographicQuestions.length ? { demographicAnswers } : {}),
         }],
       });
       const latestPending = { ...(readStoredJson(pendingKey, {}) || {}) };
       delete latestPending[scale.id];
       writeStoredJson(pendingKey, Object.keys(latestPending).length ? latestPending : null);
-      if (isRetake) clearRetakeDraft(scale.id);
+      if (isRetake) {
+        clearRetakeDraft(scale.id);
+        // 下次重新作答时沿用这次提交的基本信息
+        if (demographicQuestions.length) setScaleAnswer(scale.id, DEMOGRAPHICS_ANSWER_KEY, demographicAnswers);
+      }
       const saved = Array.isArray(response?.reports) ? response.reports[0] : null;
       const submittedAt = new Date().toISOString();
       const reportPayload = {
@@ -959,6 +1005,8 @@ const OnboardingAssessment = ({
         scoringType: saved?.scoringType,
         resultSummary: saved?.resultSummary || '',
         result: saved?.result || null,
+        // 按人口学计分方案计分时，结果页用这套方案的区间、维度画图
+        ...(saved?.reportStructure ? { reportStructure: saved.reportStructure } : {}),
         submittedAt,
         completedAt: submittedAt,
       };
@@ -997,9 +1045,11 @@ const OnboardingAssessment = ({
     flushProgressToServer,
     markScaleCompleted,
     pendingKey,
+    readScaleDemographics,
     resultsByScale,
     retakeDrafts,
     retakeScaleId,
+    setScaleAnswer,
     slug,
     visitorKey,
   ]);
@@ -1036,7 +1086,8 @@ const OnboardingAssessment = ({
             title: report.assessmentTitle || scale.name || '测评量表',
             subtitle: report.assessmentSubtitle || scale.subtitle || '',
             publicId: report.publicId,
-            structure: scale.report || null,
+            // 按人口学计分方案计分的答卷用实际使用的计分结构
+            structure: report.reportStructure || scale.report || null,
             result: report.result && typeof report.result === 'object' ? report.result : null,
             resultSummary: report.resultSummary || '',
             disclaimer: scale.disclaimer || '',
@@ -1908,6 +1959,9 @@ const StepScaleSelect = ({
                 <div className="gxa-scale-select-meta" style={{ marginTop: 10, marginLeft: 38, display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12, color: '#8B96A8' }}>
                   <span>共 {scale.total || scale.items?.length || 0} 题</span>
                   {scale.dur ? <span>约 {scale.dur}</span> : null}
+                  {scale.demographics?.length ? (
+                    <span>答题前需填写 {scale.demographics.length} 项基本信息</span>
+                  ) : null}
                   {draft && draft.answered > 0 ? (
                     <span style={{ color: retaking ? '#8F6510' : primary, fontWeight: 600 }}>
                       {retaking ? '重答' : ''}已暂存 {draft.answered} / {draft.total} 题
@@ -1961,6 +2015,238 @@ const StepScaleSelect = ({
   );
 };
 
+/** 选项追问的填写框：单选题显示在所选选项下方；多选题每个已选的带追问选项各显示一个 */
+const ScaleFollowUpField = ({ followUp, optionLabel = '', value, onChange }) => {
+  const validation = followUp?.validation || {};
+  const inputStyle = {
+    width: '100%', boxSizing: 'border-box', height: 38, padding: '0 12px',
+    background: '#fff', border: '1.5px solid #E8ECF3', borderRadius: 4,
+    fontSize: 13, color: '#1A2846', fontFamily: 'inherit', outline: 'none',
+  };
+  return (
+    <div className="gxa-scale-followup" style={{ marginTop: 12, marginLeft: 38, padding: '12px 14px', background: '#fff', border: '1px dashed #D0D6E0', borderRadius: 4 }}>
+      <div style={{ marginBottom: 8, fontSize: 12, color: '#4A5A78', lineHeight: 1.6, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+        {optionLabel ? (
+          <span style={{ color: '#0F2E5F', fontWeight: 600 }}>「{optionLabel}」</span>
+        ) : null}
+        {followUp.label || '请补充填写'}
+        {followUp.required ? '（必填）' : ''}
+      </div>
+      {followUp.inputType === 'number' ? (
+        <input
+          type="number"
+          inputMode="decimal"
+          aria-label={followUp.label || '请补充填写'}
+          min={validation.min}
+          max={validation.max}
+          placeholder={validation.min != null && validation.max != null ? `${validation.min}–${validation.max}` : '请填写数字'}
+          value={typeof value === 'number' && Number.isFinite(value) ? value : ''}
+          onChange={(event) => {
+            const raw = event.target.value;
+            const parsed = Number(raw);
+            onChange(raw === '' || !Number.isFinite(parsed) ? undefined : parsed);
+          }}
+          style={{ ...inputStyle, maxWidth: 260 }}
+        />
+      ) : (
+        <input
+          type="text"
+          aria-label={followUp.label || '请补充填写'}
+          minLength={validation.minLength}
+          maxLength={validation.maxLength}
+          placeholder="请填写"
+          value={typeof value === 'string' ? value : ''}
+          onChange={(event) => {
+            const raw = event.target.value;
+            onChange(raw === '' ? undefined : raw);
+          }}
+          style={inputStyle}
+        />
+      )}
+    </div>
+  );
+};
+
+/** 选项不多时按钮排开，便于手机上点选；更多选项用下拉框（与 EAP 端一致） */
+const MAX_INLINE_DEMOGRAPHIC_OPTIONS = 6;
+
+/** 量表的人口学题（单选 / 多选 / 填空 / 数字 / 日期）；已填写但不合规时给出提示 */
+const ScaleDemographicField = ({ question, value, primary, onChange }) => {
+  const labelId = `onb-demographic-${question.id}`;
+  const issue = demographicValueIssue(question, value);
+  const options = Array.isArray(question.options) ? question.options : [];
+  const multiple = question.inputType === 'multiple';
+  const inputStyle = {
+    width: '100%', maxWidth: 360, boxSizing: 'border-box', height: 42, padding: '0 14px',
+    background: '#fff', border: '1.5px solid #E8ECF3', borderRadius: 4,
+    fontSize: 14, color: '#1A2846', fontFamily: 'inherit', outline: 'none',
+  };
+
+  let control;
+  if (multiple || (question.inputType === 'single' && options.length <= MAX_INLINE_DEMOGRAPHIC_OPTIONS)) {
+    const selectedValues = multiple && Array.isArray(value) ? value : [];
+    const longest = options.reduce((max, option) => Math.max(max, String(option.text || '').length), 0);
+    const columns = longest > 18 ? 1 : Math.min(options.length || 1, longest > 8 ? 2 : 3);
+    control = (
+      <div
+        className="gxa-scale-options gxa-scale-options-list"
+        role={multiple ? 'group' : 'radiogroup'}
+        aria-labelledby={labelId}
+        style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 8 }}
+      >
+        {options.map((option) => {
+          const selected = multiple
+            ? selectedValues.some((item) => sameDemographicValue(item, option.value))
+            : sameDemographicValue(value, option.value);
+          return (
+            <button
+              key={option.id}
+              type="button"
+              role={multiple ? 'checkbox' : 'radio'}
+              aria-checked={selected}
+              onClick={() => {
+                if (!multiple) {
+                  // 选填题再点一次可取消
+                  onChange(selected && !question.required ? undefined : option.value);
+                  return;
+                }
+                // 按选项原顺序保存已选项
+                onChange(selected
+                  ? selectedValues.filter((item) => !sameDemographicValue(item, option.value))
+                  : options
+                    .filter((item) => item.id === option.id
+                      || selectedValues.some((current) => sameDemographicValue(current, item.value)))
+                    .map((item) => item.value));
+              }}
+              style={{
+                display: 'flex', alignItems: 'flex-start', gap: 10,
+                padding: '12px 14px', textAlign: 'left',
+                background: selected ? `${primary}0F` : '#fff',
+                color: selected ? '#0F2E5F' : '#4A5A78',
+                border: selected ? `1.5px solid ${primary}` : '1.5px solid #E8ECF3',
+                borderRadius: 6, cursor: 'pointer', fontSize: 14, lineHeight: 1.55,
+                fontWeight: selected ? 600 : 400,
+                whiteSpace: 'normal', wordBreak: 'break-word', overflowWrap: 'anywhere',
+                minWidth: 0, transition: 'background .2s, border-color .2s',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 18, height: 18, flexShrink: 0, marginTop: 2, boxSizing: 'border-box',
+                  borderRadius: multiple ? 4 : '50%',
+                  border: `2px solid ${selected ? primary : '#C9D1DD'}`,
+                  background: multiple && selected ? primary : '#fff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}
+              >
+                {selected ? (
+                  multiple
+                    ? <Icon name="check" size={12} color="#fff" stroke={2.4}/>
+                    : <span style={{ width: 8, height: 8, borderRadius: '50%', background: primary }}/>
+                ) : null}
+              </span>
+              <span style={{ minWidth: 0 }}>{option.text}</span>
+            </button>
+          );
+        })}
+      </div>
+    );
+  } else if (question.inputType === 'single') {
+    const selectedOption = options.find((option) => sameDemographicValue(value, option.value));
+    control = (
+      <div className="gxa-scale-input">
+        <select
+          aria-labelledby={labelId}
+          value={selectedOption?.id ?? ''}
+          onChange={(event) => {
+            const option = options.find((item) => item.id === event.target.value);
+            onChange(option ? option.value : undefined);
+          }}
+          style={{ ...inputStyle, cursor: 'pointer' }}
+        >
+          <option value="">请选择</option>
+          {options.map((option) => (
+            <option key={option.id} value={option.id}>{option.text}</option>
+          ))}
+        </select>
+      </div>
+    );
+  } else {
+    const isNumber = question.inputType === 'number';
+    const isDate = question.inputType === 'date';
+    const validation = question.validation || {};
+    let placeholder;
+    if (isNumber) {
+      placeholder = validation.min != null && validation.max != null
+        ? `请填写 ${validation.min}–${validation.max} 之间的数字`
+        : '请填写数字';
+    } else if (!isDate) {
+      placeholder = '请填写';
+    }
+    control = (
+      <div className="gxa-scale-input">
+        <input
+          type={isNumber ? 'number' : isDate ? 'date' : 'text'}
+          inputMode={isNumber ? 'decimal' : undefined}
+          aria-labelledby={labelId}
+          placeholder={placeholder}
+          min={validation.min}
+          max={validation.max}
+          minLength={validation.minLength}
+          maxLength={validation.maxLength}
+          value={value == null ? '' : String(value)}
+          onChange={(event) => {
+            const raw = event.target.value;
+            if (raw === '') {
+              onChange(undefined);
+              return;
+            }
+            if (isNumber) {
+              const parsed = Number(raw);
+              onChange(Number.isFinite(parsed) ? parsed : undefined);
+              return;
+            }
+            onChange(raw);
+          }}
+          style={inputStyle}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="gxa-scale-question" style={{ padding: '18px 16px 20px', background: '#FBFAF7', borderRadius: 6 }}>
+      <div style={{ marginBottom: 12 }}>
+        <div id={labelId} className="gxa-scale-question-text" style={{ fontSize: 15, color: '#0F2E5F', lineHeight: 1.7, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+          {question.text}
+          {question.required ? (
+            <span style={{ marginLeft: 4, color: '#C8161D' }}>*</span>
+          ) : (
+            <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: '#8B96A8', whiteSpace: 'nowrap' }}>选填</span>
+          )}
+          {multiple ? (
+            <span style={{ display: 'inline-block', marginLeft: 8, padding: '0 8px', borderRadius: 10, background: `${primary}14`, color: primary, fontSize: 12, fontWeight: 600, lineHeight: '20px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+              多选
+            </span>
+          ) : null}
+        </div>
+        {question.helpText ? (
+          <div style={{ marginTop: 4, fontSize: 12, color: '#8B96A8', lineHeight: 1.6, wordBreak: 'break-word' }}>
+            {question.helpText}
+          </div>
+        ) : null}
+      </div>
+      {control}
+      {issue ? (
+        <div className="gxa-scale-hint" role="alert" style={{ marginTop: 8, fontSize: 12, color: '#B4532A', lineHeight: 1.6 }}>
+          {issue}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
 const StepScale = ({
   scale,
   primary,
@@ -1978,10 +2264,39 @@ const StepScale = ({
 }) => {
   const scaleId = scale?.id || 'scale';
   const answers = answersByScale[scaleId] || {};
+  // 量表自带人口学题时，答题前先填基本信息（没有人口学题的量表直接答题，与原来一致）
+  const demographicQuestions = Array.isArray(scale?.demographics) ? scale.demographics : [];
+  const hasDemographics = demographicQuestions.length > 0;
+  const demographicValues = readDemographicAnswers(answers);
+  const demographicsComplete = areDemographicAnswersComplete(demographicQuestions, demographicValues);
+  // 基本信息没填完，或一道题都还没答时先停在基本信息；已经在答题的接着答
+  const [phase, setPhase] = React.useState(() => (
+    hasDemographics && (!demographicsComplete || countAnsweredItems(scale, answers).answered === 0)
+      ? 'demographics'
+      : 'questions'
+  ));
+  const [questionsVisited, setQuestionsVisited] = React.useState(() => phase === 'questions');
+  const showDemographics = hasDemographics && phase === 'demographics';
+  const goToPhase = (next) => {
+    if (next === 'questions') setQuestionsVisited(true);
+    setPhase(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  const setDemographic = (questionId, value) => setScaleAnswer(
+    scaleId,
+    DEMOGRAPHICS_ANSWER_KEY,
+    (current) => withDemographicAnswer(
+      readDemographicAnswers({ [DEMOGRAPHICS_ANSWER_KEY]: current }),
+      questionId,
+      value,
+    ),
+  );
   // 打开时的续答定位：记下当时第一道未答题，滚过去并提示（只在打开时算一次）
   const [resumeTarget] = React.useState(() => (resumed ? firstUnansweredIndex(scale, answers) : -1));
+  // 先补填基本信息时，进入答题后再定位；之后来回切换不再重复跳转
+  const resumeJumpedRef = React.useRef(false);
   React.useEffect(() => {
-    if (resumeTarget < 0) return undefined;
+    if (resumeTarget < 0 || showDemographics || resumeJumpedRef.current) return undefined;
     // 直接跳到第一道未答题；站点全局开了 `html { scroll-behavior: smooth }`，平滑滚动在页面刚就绪或
     // 后台标签页里容易被打断，这里临时关掉平滑效果再跳；若随后又被重置回顶部，再补跳一次
     const jump = () => {
@@ -1994,7 +2309,11 @@ const StepScale = ({
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top - Math.max(80, (window.innerHeight - rect.height) / 2)));
       root.style.scrollBehavior = previous;
     };
-    const first = window.setTimeout(jump, 250);
+    const first = window.setTimeout(() => {
+      // 真正跳转时才记下（开发环境 StrictMode 会先挂载再清理一次，不能提前记）
+      resumeJumpedRef.current = true;
+      jump();
+    }, 250);
     const second = window.setTimeout(() => {
       if (window.scrollY < 40) jump();
     }, 900);
@@ -2002,7 +2321,7 @@ const StepScale = ({
       window.clearTimeout(first);
       window.clearTimeout(second);
     };
-  }, [resumeTarget]);
+  }, [resumeTarget, showDemographics]);
   const answerKey = (item, i) => (scale?.scale === 'dynamic' && item?.id != null ? item.id : i);
   const isItemAnswered = (item, i) => {
     const key = answerKey(item, i);
@@ -2029,38 +2348,111 @@ const StepScale = ({
     );
   }
 
+  const progressBar = (
+    <div style={{
+      height: 4, borderRadius: 2, marginBottom: 20,
+      background: `linear-gradient(90deg, ${primary} ${(answered / demoTotal) * 100}%, #E8ECF3 ${(answered / demoTotal) * 100}%)`,
+    }}/>
+  );
+  const intro = (
+    <StepIntro
+      eyebrow="第 3 步 · 量表作答"
+      title={scale.name}
+      desc={scale.subtitle}
+      meta={[
+        `共 ${scale.total || demoTotal} 题`,
+        scale.dur ? `约 ${scale.dur}` : null,
+        showDemographics ? `答题前需填写 ${demographicQuestions.length} 项基本信息` : null,
+      ].filter(Boolean)}
+      primary={primary}
+    />
+  );
+  const cardStyle = { background: '#fff', borderRadius: 8, padding: 40, marginTop: 32, boxShadow: '0 2px 20px rgba(15,46,95,.04)' };
+  const promptStyle = { fontSize: 15, color: '#0F2E5F', fontWeight: 600, marginBottom: 24, padding: '14px 18px', background: `${primary}08`, borderLeft: `3px solid ${primary}`, borderRadius: 4, lineHeight: 1.7, whiteSpace: 'pre-wrap' };
+  const retakeBanner = retake ? (
+    <div className="gxa-scale-banner" style={{ marginBottom: 16, padding: '12px 16px', background: '#FFF8E8', border: '1px solid #EBD7A6', borderRadius: 6, color: '#6B5420', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+      <span style={{ minWidth: 0, flex: '1 1 260px' }}>
+        你正在<strong>重新作答</strong>本量表：提交后会生成一份新的报告，原报告仍会保留；提交前原结果保持不变，重答进度会暂存在本机。
+      </span>
+      {typeof onDiscardRetake === 'function' ? (
+        <button
+          type="button"
+          onClick={onDiscardRetake}
+          style={{ background: 'transparent', border: '1px solid #D9C28A', color: '#6B5420', padding: '4px 12px', borderRadius: 4, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}
+        >
+          放弃重答
+        </button>
+      ) : null}
+    </div>
+  ) : null;
+  const submitErrorBox = submitError ? (
+    <div style={{ marginTop: 12, padding: '12px 16px', background: '#FFF6F4', border: '1px solid #F3C6C2', borderRadius: 4, color: '#8A2F2A', fontSize: 13, lineHeight: 1.6 }}>
+      {submitError}
+    </div>
+  ) : null;
+
+  if (showDemographics) {
+    const missingRequired = demographicQuestions.filter(
+      (question) => question.required && isDemographicValueEmpty(demographicValues[question.id]),
+    ).length;
+    return (
+      <div style={{ maxWidth: 900, margin: '0 auto' }}>
+        {progressBar}
+        {intro}
+        <div className="gxa-scale-card" style={cardStyle}>
+          {retakeBanner}
+          {resumed && answered > 0 && !questionsVisited ? (
+            <div role="status" className="gxa-scale-banner" style={{ marginBottom: 16, padding: '12px 16px', background: '#EEF7F2', border: '1px solid #BFE3D0', borderRadius: 6, color: '#1F6B4A', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+              <Icon name="check" size={14} color="#1F6B4A"/>
+              <span style={{ minWidth: 0 }}>
+                已恢复你暂存的作答进度（已答 {answered} / {demoTotal} 题），请先补充下方的基本信息，再接着答题。
+              </span>
+            </div>
+          ) : null}
+          <div className="gxa-scale-prompt" style={promptStyle}>
+            开始答题前，请先填写以下基本信息，用于生成更准确的报告。
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {demographicQuestions.map((question) => (
+              <ScaleDemographicField
+                key={question.id}
+                question={question}
+                value={demographicValues[question.id]}
+                primary={primary}
+                onChange={(value) => setDemographic(question.id, value)}
+              />
+            ))}
+          </div>
+          <div style={{ marginTop: 24, padding: '12px 16px', background: `${primary}08`, borderRadius: 4, fontSize: 12, color: '#4A5A78', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Icon name="check" size={14} color={primary}/>
+            填写后自动暂存在本机{missingRequired > 0 ? ` · 还有 ${missingRequired} 项必填未填写` : ''}
+          </div>
+          {submitErrorBox}
+        </div>
+
+        <StepActions
+          onBack={onBack}
+          onNext={() => goToPhase('questions')}
+          nextDisabled={!demographicsComplete}
+          primary={primary}
+          backLabel="暂存并返回"
+          nextLabel={answered > 0 ? '继续答题 →' : '开始答题 →'}
+        />
+      </div>
+    );
+  }
+
+  const demographicSummary = hasDemographics
+    ? summarizeDemographicAnswers(demographicQuestions, demographicValues)
+    : '';
+
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
-      <div style={{
-        height: 4, borderRadius: 2, marginBottom: 20,
-        background: `linear-gradient(90deg, ${primary} ${(answered / demoTotal) * 100}%, #E8ECF3 ${(answered / demoTotal) * 100}%)`,
-      }}/>
+      {progressBar}
+      {intro}
 
-      <StepIntro
-        eyebrow="第 3 步 · 量表作答"
-        title={scale.name}
-        desc={scale.subtitle}
-        meta={[`共 ${scale.total || demoTotal} 题`, scale.dur ? `约 ${scale.dur}` : null].filter(Boolean)}
-        primary={primary}
-      />
-
-      <div className="gxa-scale-card" style={{ background: '#fff', borderRadius: 8, padding: 40, marginTop: 32, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-        {retake ? (
-          <div className="gxa-scale-banner" style={{ marginBottom: 16, padding: '12px 16px', background: '#FFF8E8', border: '1px solid #EBD7A6', borderRadius: 6, color: '#6B5420', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-            <span style={{ minWidth: 0, flex: '1 1 260px' }}>
-              你正在<strong>重新作答</strong>本量表：提交后会生成一份新的报告，原报告仍会保留；提交前原结果保持不变，重答进度会暂存在本机。
-            </span>
-            {typeof onDiscardRetake === 'function' ? (
-              <button
-                type="button"
-                onClick={onDiscardRetake}
-                style={{ background: 'transparent', border: '1px solid #D9C28A', color: '#6B5420', padding: '4px 12px', borderRadius: 4, fontSize: 12, cursor: 'pointer', flexShrink: 0 }}
-              >
-                放弃重答
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+      <div className="gxa-scale-card" style={cardStyle}>
+        {retakeBanner}
         {resumeTarget >= 0 ? (
           <div role="status" className="gxa-scale-banner" style={{ marginBottom: 16, padding: '12px 16px', background: '#EEF7F2', border: '1px solid #BFE3D0', borderRadius: 6, color: '#1F6B4A', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', gap: 8 }}>
             <Icon name="check" size={14} color="#1F6B4A"/>
@@ -2069,7 +2461,22 @@ const StepScale = ({
             </span>
           </div>
         ) : null}
-        <div className="gxa-scale-prompt" style={{ fontSize: 15, color: '#0F2E5F', fontWeight: 600, marginBottom: 24, padding: '14px 18px', background: `${primary}08`, borderLeft: `3px solid ${primary}`, borderRadius: 4, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+        {hasDemographics ? (
+          <div className="gxa-scale-banner" style={{ marginBottom: 16, padding: '10px 16px', background: '#F6F8FB', border: '1px solid #E8ECF3', borderRadius: 6, color: '#4A5A78', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <span style={{ minWidth: 0, flex: '1 1 260px', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+              <strong style={{ color: '#0F2E5F', fontWeight: 600, marginRight: 8 }}>基本信息</strong>
+              {demographicSummary || '未填写'}
+            </span>
+            <button
+              type="button"
+              onClick={() => goToPhase('demographics')}
+              style={{ background: 'transparent', border: `1px solid ${primary}55`, color: primary, padding: '2px 12px', borderRadius: 4, fontSize: 12, cursor: 'pointer', flexShrink: 0, lineHeight: 1.8 }}
+            >
+              修改
+            </button>
+          </div>
+        ) : null}
+        <div className="gxa-scale-prompt" style={promptStyle}>
           {scale.question}
         </div>
 
@@ -2080,24 +2487,53 @@ const StepScale = ({
             const inputType = scale.scale === 'dynamic'
               ? getOnboardingQuestionInputType(item)
               : 'choice';
+            const isDynamic = scale.scale === 'dynamic';
             const selectedOptionId = selectedOnboardingOptionId(selected);
-            const selectedOption = scale.scale === 'dynamic' && inputType === 'choice'
-              ? (item.options || []).find((opt, oi) => (opt.id || oi) === selectedOptionId)
+            const dynamicOptions = isDynamic && inputType === 'choice' && Array.isArray(item.options)
+              ? item.options
+              : [];
+            const multiple = isDynamic && isOnboardingMultipleQuestion(item);
+            const selectedEntries = multiple ? onboardingChoiceEntries(selected) : [];
+            const selectedOption = isDynamic && inputType === 'choice' && !multiple
+              ? dynamicOptions.find((opt, oi) => (opt.id || oi) === selectedOptionId)
               : null;
             const followUp = selectedOption?.followUp;
             const followUpVal = onboardingFollowUpValue(selected);
-            const optionCount = Math.min((item.options || []).length || 1, 5);
+            // 多选、选项较多或文字较长时用带勾选标记的列表；短选项的单选题保持一行排开
+            const longestOptionLabel = dynamicOptions.reduce(
+              (longest, opt) => Math.max(longest, String(opt.label || opt.text || '').length),
+              0,
+            );
+            const listLayout = multiple || longestOptionLabel > 10 || dynamicOptions.length > 5;
+            const optionColumns = listLayout
+              ? (longestOptionLabel > 18 ? 1 : 2)
+              : Math.min(dynamicOptions.length || 1, 5);
+            const answerIssue = isDynamic ? describeDynamicAnswerIssue(item, selected) : '';
+            const issueHint = answerIssue ? (
+              <div className="gxa-scale-hint" role="alert" style={{ marginTop: 10, paddingLeft: 38, fontSize: 12, color: '#B4532A', lineHeight: 1.6 }}>
+                {answerIssue}
+              </div>
+            ) : null;
+            const textValue = selected && typeof selected === 'object' && typeof selected.text === 'string'
+              ? selected.text
+              : '';
+            const numberValidation = item?.validation || {};
             return (
-            <div key={item?.id || i} data-onb-question={i} style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 96 }}>
+            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 96 }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
                 <div style={{ width: 26, height: 26, borderRadius: '50%', background: primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
                   {i + 1}
                 </div>
-                {scale.scale === 'dynamic' ? (
+                {isDynamic ? (
                   <div className="gxa-scale-question-text" style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#0F2E5F', lineHeight: 1.7, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                     {item.text}
+                    {multiple ? (
+                      <span style={{ display: 'inline-block', marginLeft: 8, padding: '0 8px', borderRadius: 10, background: `${primary}14`, color: primary, fontSize: 12, fontWeight: 600, lineHeight: '20px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                        多选
+                      </span>
+                    ) : null}
                     {!isOnboardingQuestionRequired(item) ? (
-                      <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: '#8B96A8' }}>选填</span>
+                      <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: '#8B96A8', whiteSpace: 'nowrap' }}>选填</span>
                     ) : null}
                   </div>
                 ) : scale.scale === 'binary' ? (
@@ -2107,33 +2543,47 @@ const StepScale = ({
                 )}
               </div>
 
-              {scale.scale === 'dynamic' && inputType === 'text' ? (
-                <div style={{ paddingLeft: 38 }}>
+              {isDynamic && inputType === 'text' ? (
+                <div className="gxa-scale-input" style={{ paddingLeft: 38 }}>
                   <textarea
                     rows={3}
+                    aria-label={item.text}
                     placeholder={item.helpText || '请填写'}
                     minLength={item.validation?.minLength}
                     maxLength={item.validation?.maxLength}
-                    value={selected && typeof selected === 'object' && 'text' in selected ? selected.text : ''}
+                    value={textValue}
                     onChange={(event) => {
-                      const text = event.target.value;
-                      setAns(item, i, text.trim() ? { text } : undefined);
+                      // 清空也保留为空内容（而不是删掉作答），云端暂存里的旧内容才会被覆盖
+                      setAns(item, i, { text: event.target.value });
                     }}
                     style={{
                       width: '100%', boxSizing: 'border-box', padding: '12px 14px',
                       background: '#fff', border: '1.5px solid #E8ECF3', borderRadius: 4,
                       fontSize: 14, color: '#1A2846', lineHeight: 1.6, fontFamily: 'inherit',
-                      resize: 'vertical', outline: 'none',
+                      resize: 'vertical', outline: 'none', display: 'block',
                     }}
                   />
+                  {item.validation?.maxLength ? (
+                    <div style={{ marginTop: 4, fontSize: 12, color: '#8B96A8', textAlign: 'right' }}>
+                      {textValue.length} / {item.validation.maxLength}
+                    </div>
+                  ) : null}
+                  {issueHint}
                 </div>
-              ) : scale.scale === 'dynamic' && inputType === 'number' ? (
-                <div style={{ paddingLeft: 38 }}>
+              ) : isDynamic && inputType === 'number' ? (
+                <div className="gxa-scale-input" style={{ paddingLeft: 38 }}>
                   <input
                     type="number"
-                    placeholder={item.helpText || '请填写数字'}
-                    min={item.validation?.min}
-                    max={item.validation?.max}
+                    inputMode="decimal"
+                    aria-label={item.text}
+                    placeholder={
+                      item.helpText
+                      || (numberValidation.min != null && numberValidation.max != null
+                        ? `请填写 ${numberValidation.min}–${numberValidation.max} 之间的数字`
+                        : '请填写数字')
+                    }
+                    min={numberValidation.min}
+                    max={numberValidation.max}
                     value={
                       selected && typeof selected === 'object' && 'number' in selected && Number.isFinite(selected.number)
                         ? selected.number
@@ -2141,12 +2591,9 @@ const StepScale = ({
                     }
                     onChange={(event) => {
                       const raw = event.target.value;
-                      if (raw === '') {
-                        setAns(item, i, undefined);
-                        return;
-                      }
                       const parsed = Number(raw);
-                      setAns(item, i, Number.isFinite(parsed) ? { number: parsed } : undefined);
+                      // 清空时记为 null（而不是删掉作答），云端暂存里的旧数字才会被覆盖
+                      setAns(item, i, raw === '' || !Number.isFinite(parsed) ? null : { number: parsed });
                     }}
                     style={{
                       width: '100%', maxWidth: 280, boxSizing: 'border-box', height: 42, padding: '0 14px',
@@ -2154,21 +2601,34 @@ const StepScale = ({
                       fontSize: 14, color: '#1A2846', fontFamily: 'inherit', outline: 'none',
                     }}
                   />
+                  {issueHint}
                 </div>
-              ) : scale.scale === 'dynamic' ? (
+              ) : isDynamic ? (
                 <>
                   <div
-                    className="gxa-scale-options"
-                    style={{ display: 'grid', gridTemplateColumns: `repeat(${optionCount}, minmax(0, 1fr))`, gap: 8, paddingLeft: 38 }}
+                    className={listLayout ? 'gxa-scale-options gxa-scale-options-list' : 'gxa-scale-options'}
+                    role={multiple ? 'group' : 'radiogroup'}
+                    aria-label={item.text}
+                    style={{ display: 'grid', gridTemplateColumns: `repeat(${optionColumns}, minmax(0, 1fr))`, gap: 8, paddingLeft: 38 }}
                   >
-                    {(item.options || []).map((option, oi) => {
+                    {dynamicOptions.map((option, oi) => {
                       const optId = option.id || oi;
-                      const isOptionSelected = selectedOptionId === optId;
+                      const isOptionSelected = multiple
+                        ? selectedEntries.some((entry) => entry.optionId === String(optId))
+                        : selectedOptionId === optId;
+                      const label = option.label || option.text;
                       return (
                         <button
                           key={optId}
                           type="button"
+                          role={multiple ? 'checkbox' : 'radio'}
+                          aria-checked={isOptionSelected}
                           onClick={() => {
+                            if (multiple) {
+                              // 按最新作答切换；全部取消时保留空数组（而不是删掉作答），云端暂存才会同步成未作答
+                              setAns(item, i, (current) => toggleOnboardingMultipleOption(item, current, String(optId)));
+                              return;
+                            }
                             if (option.followUp) {
                               setAns(item, i, {
                                 optionId: String(optId),
@@ -2178,69 +2638,73 @@ const StepScale = ({
                             }
                             setAns(item, i, optId);
                           }}
-                          style={{
-                      padding: '12px 8px', textAlign: 'center',
+                          style={listLayout ? {
+                            display: 'flex', alignItems: 'flex-start', gap: 10,
+                            padding: '12px 14px', textAlign: 'left',
+                            background: isOptionSelected ? `${primary}0F` : '#fff',
+                            color: isOptionSelected ? '#0F2E5F' : '#4A5A78',
+                            border: isOptionSelected ? `1.5px solid ${primary}` : '1.5px solid #E8ECF3',
+                            borderRadius: 6, cursor: 'pointer', fontSize: 14, lineHeight: 1.55,
+                            fontWeight: isOptionSelected ? 600 : 400,
+                            whiteSpace: 'normal', wordBreak: 'break-word', overflowWrap: 'anywhere',
+                            minWidth: 0, transition: 'background .2s, border-color .2s',
+                          } : {
+                            padding: '12px 8px', textAlign: 'center',
                             background: isOptionSelected ? primary : '#fff',
                             color: isOptionSelected ? '#fff' : '#4A5A78',
                             border: isOptionSelected ? `1.5px solid ${primary}` : '1.5px solid #E8ECF3',
-                      borderRadius: 4, cursor: 'pointer', fontSize: 13,
+                            borderRadius: 4, cursor: 'pointer', fontSize: 13,
                             whiteSpace: 'normal', wordBreak: 'break-word', overflowWrap: 'anywhere', lineHeight: 1.45,
                             minWidth: 0,
                           }}
                         >
-                          {option.label || option.text}
-                    </button>
+                          {listLayout ? (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 18, height: 18, flexShrink: 0, marginTop: 2, boxSizing: 'border-box',
+                                  borderRadius: multiple ? 4 : '50%',
+                                  border: `2px solid ${isOptionSelected ? primary : '#C9D1DD'}`,
+                                  background: multiple && isOptionSelected ? primary : '#fff',
+                                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                }}
+                              >
+                                {isOptionSelected ? (
+                                  multiple
+                                    ? <Icon name="check" size={12} color="#fff" stroke={2.4}/>
+                                    : <span style={{ width: 8, height: 8, borderRadius: '50%', background: primary }}/>
+                                ) : null}
+                              </span>
+                              <span style={{ minWidth: 0 }}>{label}</span>
+                            </>
+                          ) : label}
+                        </button>
                       );
                     })}
-                </div>
-                  {followUp ? (
-                    <div style={{ marginTop: 12, marginLeft: 38, padding: '12px 14px', background: '#fff', border: '1px dashed #D0D6E0', borderRadius: 4 }}>
-                      <div style={{ marginBottom: 8, fontSize: 12, color: '#4A5A78' }}>
-                        {followUp.label || '请补充填写'}
-                        {followUp.required ? '（必填）' : ''}
-                      </div>
-                      {followUp.inputType === 'number' ? (
-                        <input
-                          type="number"
-                          min={followUp.validation?.min}
-                          max={followUp.validation?.max}
-                          value={typeof followUpVal === 'number' && Number.isFinite(followUpVal) ? followUpVal : ''}
-                          onChange={(event) => {
-                            const raw = event.target.value;
-                            const parsed = Number(raw);
-                            setAns(item, i, {
-                              optionId: String(selectedOptionId),
-                              followUp: raw === '' || !Number.isFinite(parsed) ? undefined : parsed,
-                            });
-                          }}
-                          style={{
-                            width: '100%', maxWidth: 260, boxSizing: 'border-box', height: 38, padding: '0 12px',
-                            background: '#fff', border: '1.5px solid #E8ECF3', borderRadius: 4,
-                            fontSize: 13, color: '#1A2846', fontFamily: 'inherit', outline: 'none',
-                          }}
+                  </div>
+                  {multiple ? (
+                    dynamicOptions.map((option) => {
+                      const entry = selectedEntries.find((item2) => item2.optionId === option.id);
+                      if (!entry || !option.followUp) return null;
+                      return (
+                        <ScaleFollowUpField
+                          key={`follow-up-${option.id}`}
+                          followUp={option.followUp}
+                          optionLabel={option.label || option.text}
+                          value={entry.followUp}
+                          onChange={(value) => setAns(item, i, (current) => setOnboardingMultipleFollowUp(item, current, option.id, value))}
                         />
-                      ) : (
-                        <input
-                          type="text"
-                          minLength={followUp.validation?.minLength}
-                          maxLength={followUp.validation?.maxLength}
-                          value={typeof followUpVal === 'string' ? followUpVal : ''}
-                          onChange={(event) => {
-                            const raw = event.target.value;
-                            setAns(item, i, {
-                              optionId: String(selectedOptionId),
-                              followUp: raw === '' ? undefined : raw,
-                            });
-                          }}
-                          style={{
-                            width: '100%', boxSizing: 'border-box', height: 38, padding: '0 12px',
-                            background: '#fff', border: '1.5px solid #E8ECF3', borderRadius: 4,
-                            fontSize: 13, color: '#1A2846', fontFamily: 'inherit', outline: 'none',
-                          }}
-                        />
-                      )}
-                    </div>
+                      );
+                    })
+                  ) : followUp ? (
+                    <ScaleFollowUpField
+                      followUp={followUp}
+                      value={followUpVal}
+                      onChange={(value) => setAns(item, i, { optionId: String(selectedOptionId), followUp: value })}
+                    />
                   ) : null}
+                  {issueHint}
                 </>
               ) : scale.scale === 'binary' ? (
                 <div className="gxa-scale-options-binary" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -2301,16 +2765,19 @@ const StepScale = ({
           <Icon name="check" size={14} color={primary}/>
           每道题作答后自动暂存在本机 · 已答 {answered} / {demoTotal} 题
         </div>
-        {submitError ? (
-          <div style={{ marginTop: 12, padding: '12px 16px', background: '#FFF6F4', border: '1px solid #F3C6C2', borderRadius: 4, color: '#8A2F2A', fontSize: 13, lineHeight: 1.6 }}>
-            {submitError}
-          </div>
-        ) : null}
+        {submitErrorBox}
       </div>
 
       <StepActions
         onBack={onBack}
-        onNext={onSubmit}
+        onNext={() => {
+          // 基本信息不完整（如量表后来新增了必填项）时先回去补填，不提交
+          if (hasDemographics && !demographicsComplete) {
+            goToPhase('demographics');
+            return;
+          }
+          onSubmit();
+        }}
         nextDisabled={!isComplete || submitting}
         primary={primary}
         backLabel="暂存并返回"
@@ -2951,9 +3418,11 @@ const StepReport = ({
   onBack,
 }) => {
   const result = report?.result && typeof report.result === 'object' ? report.result : null;
+  // 按人口学计分方案计分的答卷用实际使用的计分结构，区间、维度与计分一致
+  const structure = report?.reportStructure || scale?.report || null;
   const model = React.useMemo(
-    () => (result ? buildReportVisualModel(scale?.report || {}, result) : null),
-    [result, scale],
+    () => (result ? buildReportVisualModel(structure || {}, result) : null),
+    [result, structure],
   );
   const isMatch = model?.kind === 'match';
   const match = model?.match || null;

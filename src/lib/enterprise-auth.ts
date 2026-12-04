@@ -141,7 +141,7 @@ export async function loginEnterpriseSite(
       ? (payload.profile as EnterpriseSiteProfile)
       : null;
   if (profile?.id) writeEnterpriseAccountId(slug, profile.id);
-  return payload;
+  return { token, profile };
 }
 
 function loginFailureText(detail: unknown, status: number): string {
@@ -166,6 +166,14 @@ export function isEnterpriseHomePath(pathname: string, slug: string): boolean {
   if (!slug) return false;
   const path = (pathname || "/").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
   return path.toLowerCase() === `/${slug.toLowerCase()}`;
+}
+
+export function isEnterpriseAdminPath(pathname: string, slug: string): boolean {
+  if (!slug) return false;
+  const path = (pathname || "/").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
+  const base = `/${slug.toLowerCase()}/admin`;
+  const lower = path.toLowerCase();
+  return lower === base || lower.startsWith(`${base}/`);
 }
 
 const NON_PAGE_PREFIXES = ["/api/", "/_next/", "/static/", "/assets/"];
@@ -193,6 +201,7 @@ export function protectedNavigationTarget(href: string, slug: string, origin: st
 }
 
 const TARGET_LABELS: Array<[RegExp, string]> = [
+  [/^\/[^/]+\/admin(\/|$)/i, "企业管理后台"],
   [/^\/[^/]+\/onboarding$/i, "心理测评"],
   [/^\/articles(\/|$)/i, "心理图文"],
   [/^\/audios(\/|$)/i, "心理音画"],

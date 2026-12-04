@@ -4,6 +4,11 @@ import {
   resolvePublicBaseUrl,
 } from "@/lib/backend-env";
 import type { VisualAssessmentInput } from "@/lib/report-visual-model";
+import {
+  normalizeDemographicQuestions,
+  type DemographicAnswers,
+  type DemographicQuestion,
+} from "@/lib/onboarding-demographics";
 
 export interface SiteHeroSlide {
   imageUrl: string;
@@ -51,9 +56,13 @@ export interface EnterpriseOptionFollowUp {
   validation?: EnterpriseQuestionValidation;
 }
 
+/** 选择题单个选项的作答：无追问的选项为选项 ID，有追问的选项带上填写内容。 */
+export type EnterpriseChoiceAnswer = string | { optionId: string; followUp?: string | number };
+
 export type EnterpriseAnswerValue =
-  | string
-  | { optionId: string; followUp?: string | number }
+  | EnterpriseChoiceAnswer
+  /** 多选题：按题目选项顺序排列的已选项 */
+  | EnterpriseChoiceAnswer[]
   | { text: string }
   | { number: number };
 
@@ -99,12 +108,16 @@ export interface EnterpriseAssessmentPayload extends SiteBranding {
     features?: string;
     disclaimer?: string;
     duration: number;
+    /** 量表自带的人口学题：答题前填写，可决定按哪套计分方案计分 */
+    demographicQuestions?: DemographicQuestion[];
     questions: Array<{
       id: string;
       text: string;
       helpText?: string;
       required?: boolean;
       inputType?: EnterpriseQuestionInputType;
+      /** 选择题是否多选；缺省为单选 */
+      multiple?: boolean;
       scoreMode?: EnterpriseScoreMode;
       completedScore?: number;
       emptyScore?: number;
@@ -124,6 +137,8 @@ export interface EnterpriseReportSubmitItem {
   assessmentId: string;
   assessmentVersion: number;
   answers: Record<string, EnterpriseAnswerValue>;
+  /** 量表人口学题的答案；没有人口学题的量表不传 */
+  demographicAnswers?: DemographicAnswers;
 }
 
 export interface EnterpriseReportsSubmitPayload {
@@ -141,6 +156,8 @@ export interface EnterpriseSubmittedReport {
   scoringType?: string;
   resultSummary?: string;
   result?: Record<string, unknown> | null;
+  /** 按人口学计分方案计分时，这套方案实际使用的计分结构（结果页据此画区间、维度） */
+  reportStructure?: VisualAssessmentInput | null;
 }
 
 export interface EnterpriseReportsSubmitResult {
@@ -393,6 +410,8 @@ export function toOnboardingScales(payload: EnterpriseAssessmentPayload) {
       question: assessment.instructions || "请根据你的实际情况完成以下题目",
       reportIntro: assessment.reportIntro || assessment.features || assessment.description || "",
       disclaimer: assessment.disclaimer || "",
+      // 有人口学题的量表答题前先填基本信息；没有的保持原来的作答流程
+      demographics: normalizeDemographicQuestions(assessment.demographicQuestions),
       // 结果页按量表类型选择可视化方案；风险维度只在后台，接口不会下发
       report: {
         scoringType: assessment.scoringType,
@@ -411,6 +430,7 @@ export function toOnboardingScales(payload: EnterpriseAssessmentPayload) {
         helpText: question.helpText || "",
         required: question.required !== false,
         inputType: (question.inputType || "choice") as EnterpriseQuestionInputType,
+        multiple: (question.inputType || "choice") === "choice" && question.multiple === true,
         scoreMode: question.scoreMode,
         completedScore: question.completedScore,
         emptyScore: question.emptyScore,

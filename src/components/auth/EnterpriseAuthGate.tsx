@@ -15,13 +15,16 @@ import {
   clearEnterpriseToken,
   describeEnterpriseTarget,
   fetchEnterpriseAuthStatus,
+  isEnterpriseAdminPath,
   isEnterpriseHomePath,
   protectedNavigationTarget,
   readEnterpriseToken,
   type EnterpriseAuthStatus,
+  type EnterpriseSiteProfile,
 } from '@/lib/enterprise-auth';
 import {
   ENTERPRISE_QUERY_KEY,
+  adminHrefFromEnterpriseSlug,
   normalizeEnterpriseSlug,
 } from '@/lib/enterprise-context';
 import { clearEnterpriseOnboardingLocal } from '@/lib/enterprise-onboarding-progress';
@@ -60,6 +63,7 @@ export function EnterpriseAuthGate({
   );
   const slug = pathSlug || normalizeEnterpriseSlug(searchParams.get(ENTERPRISE_QUERY_KEY));
   const isHome = Boolean(pathSlug) && isEnterpriseHomePath(pathname, pathSlug);
+  const isAdminRoute = Boolean(pathSlug) && isEnterpriseAdminPath(pathname, pathSlug);
 
   const [auth, setAuth] = useState<LoadedAuth | null>(null);
   // undefined = 未打开；null = 从顶部“登录”按钮打开（无目标页）；字符串 = 登录后要前往的地址
@@ -133,6 +137,8 @@ export function EnterpriseAuthGate({
 
   const brand = brandFromStatus(status);
   const homeHref = `/${slug}`;
+  const adminHref = adminHrefFromEnterpriseSlug(slug);
+  const isAdminUser = status?.authenticated && status?.profile?.role === 'admin';
   const logout = () => {
     clearEnterpriseOnboardingLocal(slug, status?.profile?.id);
     clearEnterpriseToken(slug);
@@ -146,12 +152,13 @@ export function EnterpriseAuthGate({
       <>
         {status?.loginRequired ? (
           <EnterpriseSessionBar
+            adminHref={isAdminUser ? adminHref : undefined}
             brand={brand}
             profile={status.authenticated ? status.profile : null}
             onLogin={() => setLoginTarget(null)}
             onLogout={logout}
             onManageProfile={
-              status.authenticated && status.profile
+              status.authenticated && status.profile && !isAdminUser
                 ? () => setProfileOpen(true)
                 : undefined
             }
@@ -165,14 +172,15 @@ export function EnterpriseAuthGate({
             slug={slug}
             targetLabel={loginTarget ? describeEnterpriseTarget(loginTarget) : ''}
             onClose={closeLogin}
-            onSuccess={() => {
-              // 整页跳转，让服务端组件带上新的登录 Cookie 重新渲染
+            onSuccess={(profile: EnterpriseSiteProfile | null) => {
+              // 企业管理员从首页登录时直达企业管理后台；点击明确子页时尊重目标页
               if (loginTarget) window.location.assign(loginTarget);
+              else if (profile?.role === 'admin') window.location.assign(adminHref);
               else window.location.reload();
             }}
           />
         ) : null}
-        {status?.authenticated && status.profile ? (
+        {status?.authenticated && status.profile && !isAdminUser ? (
           <EnterpriseProfileDialog
             apiBaseUrl={apiBaseUrl}
             slug={slug}
@@ -194,24 +202,70 @@ export function EnterpriseAuthGate({
         homeHref={homeHref}
         slug={slug}
         targetLabel={describeEnterpriseTarget(pathname)}
-        onSuccess={() => window.location.reload()}
+        onSuccess={(profile: EnterpriseSiteProfile | null) => {
+          if (isAdminRoute && profile?.role !== 'admin') {
+            window.location.assign(homeHref);
+            return;
+          }
+          window.location.reload();
+        }}
       />
     );
+  }
+
+  // 企业管理后台路由：仅允许 role === 'admin'，且隐藏员工侧顶部条，由管理后台侧栏/顶栏接管
+  if (isAdminRoute) {
+    if (!status.loginRequired || status.profile?.role !== 'admin') {
+      return (
+        <div className="grid min-h-screen place-items-center bg-[#F3F5F8] px-4 py-12">
+          <div className="w-full max-w-md rounded-xl border border-[#E6EAF0] bg-white p-8 text-center shadow-sm">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[#FCEBEC] text-lg font-bold text-[#C8161D]">
+              !
+            </div>
+            <h1 className="mt-4 text-lg font-bold text-[#0F2E5F]">无权访问企业管理后台</h1>
+            <p className="mt-2 text-sm leading-6 text-[#4A5A78]">
+              {status.loginRequired
+                ? '当前登录账号为员工账号，仅企业管理员账号可访问管理后台。'
+                : '该企业站点尚未启用人员表登录，暂不支持企业管理后台。'}
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <a
+                className="rounded-lg bg-[#1E4C9A] px-4 py-2 text-sm font-medium text-white no-underline hover:bg-[#0F2E5F]"
+                href={homeHref}
+              >
+                返回企业首页
+              </a>
+              {status.loginRequired ? (
+                <button
+                  className="rounded-lg border border-[#D0D6E0] bg-white px-4 py-2 text-sm font-medium text-[#0F2E5F] hover:bg-[#F7F9FC]"
+                  type="button"
+                  onClick={logout}
+                >
+                  切换管理员账号
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <>{children}</>;
   }
 
   return (
     <>
       {status.loginRequired && status.profile ? (
         <EnterpriseSessionBar
+          adminHref={isAdminUser ? adminHref : undefined}
           brand={brand}
           profile={status.profile}
           onLogin={() => undefined}
           onLogout={logout}
-          onManageProfile={() => setProfileOpen(true)}
+          onManageProfile={!isAdminUser ? () => setProfileOpen(true) : undefined}
         />
       ) : null}
       {children}
-      {status.loginRequired && status.profile ? (
+      {status.loginRequired && status.profile && !isAdminUser ? (
         <EnterpriseProfileDialog
           apiBaseUrl={apiBaseUrl}
           slug={slug}

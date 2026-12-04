@@ -190,7 +190,7 @@ export function EnterpriseLoginForm({
   slug: string;
   autoFocus?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  onSuccess: () => void;
+  onSuccess: (profile: EnterpriseSiteProfile | null) => void;
 }) {
   const ids = useId();
   const usernameRef = useRef<HTMLInputElement>(null);
@@ -213,9 +213,9 @@ export function EnterpriseLoginForm({
     setPhase('submitting');
     onBusyChange?.(true);
     loginEnterpriseSite(apiBaseUrl, slug, username.trim(), password)
-      .then(() => {
+      .then((result) => {
         setPhase('success');
-        onSuccess();
+        onSuccess(result.profile ?? null);
       })
       .catch((err: unknown) => {
         setPhase('idle');
@@ -370,7 +370,7 @@ export function EnterpriseLoginDialog({
   slug: string;
   targetLabel: string;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (profile: EnterpriseSiteProfile | null) => void;
 }) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -462,7 +462,7 @@ export function EnterpriseLoginDialog({
         </div>
 
         <h2 className="mt-6 text-[22px] font-bold leading-tight text-[var(--color-text-strong)]" id={titleId} style={SERIF}>
-          员工登录
+          账号登录
         </h2>
         <TargetHint compact label={targetLabel} />
 
@@ -502,7 +502,7 @@ export function EnterpriseLoginScreen({
   homeHref: string;
   slug: string;
   targetLabel: string;
-  onSuccess: () => void;
+  onSuccess: (profile: EnterpriseSiteProfile | null) => void;
 }) {
   return (
     <div className="relative min-h-screen overflow-hidden bg-[var(--color-warm-light)]">
@@ -574,7 +574,7 @@ export function EnterpriseLoginScreen({
 
           <section className="px-6 py-8 sm:px-10 md:py-12">
             <h1 className="text-[24px] font-bold leading-tight text-[var(--color-text-strong)] sm:text-[26px]" style={SERIF}>
-              员工登录
+              账号登录
             </h1>
             <TargetHint label={targetLabel} />
             <EnterpriseLoginForm autoFocus apiBaseUrl={apiBaseUrl} slug={slug} onSuccess={onSuccess} />
@@ -591,18 +591,22 @@ export function EnterpriseLoginScreen({
 export function EnterpriseSessionBar({
   brand,
   profile,
+  adminHref,
   onLogin,
   onLogout,
   onManageProfile,
 }: {
   brand: EnterpriseLoginBrand;
   profile: EnterpriseSiteProfile | null;
+  /** 仅企业管理员传入：一键跳转企业管理后台 */
+  adminHref?: string;
   onLogin: () => void;
   onLogout: () => void;
   /** 点击账号名：打开个人信息管理 */
   onManageProfile?: () => void;
 }) {
   const displayName = profile ? (profile.realName || profile.username || '').trim() || '员工' : '';
+  const isAdmin = profile?.role === 'admin';
   return (
     <div className="zj-session-bar relative z-[60] bg-[var(--color-primary-deep)] text-white">
       <div className="mx-auto flex h-9 max-w-[1360px] items-center justify-between gap-3 px-4 text-xs sm:px-10">
@@ -612,10 +616,18 @@ export function EnterpriseSessionBar({
         </div>
         {profile ? (
           <div className="flex shrink-0 items-center gap-3">
+            {isAdmin && adminHref ? (
+              <a
+                className="rounded-full bg-white px-3 py-0.5 text-[11.5px] font-semibold text-[var(--color-primary-dark)] no-underline transition hover:bg-[var(--color-warm-base)]"
+                href={adminHref}
+              >
+                管理后台
+              </a>
+            ) : null}
             <button
               type="button"
               onClick={onManageProfile}
-              title="管理个人信息"
+              title={isAdmin ? '当前账号：企业管理员' : '管理个人信息'}
               className="flex min-w-0 items-center gap-2 rounded-full px-1.5 py-0.5 text-left transition hover:bg-white/10"
               disabled={!onManageProfile}
               style={{ cursor: onManageProfile ? 'pointer' : 'default' }}

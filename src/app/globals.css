@@ -722,6 +722,33 @@ img {
     font-size: 14px !important;
   }
 
+  /* 手机上题目内容不再留出题号宽度的缩进，输入框、追问框占满整行 */
+  .gxa-scale-question {
+    padding: 16px 12px 18px !important;
+  }
+
+  .gxa-scale-input,
+  .gxa-scale-hint {
+    padding-left: 0 !important;
+  }
+
+  .gxa-scale-followup {
+    margin-left: 0 !important;
+  }
+
+  .gxa-scale-input input,
+  .gxa-scale-input select,
+  .gxa-scale-followup input {
+    max-width: none !important;
+  }
+
+  /* iOS 输入框字号小于 16px 时聚焦会自动放大页面 */
+  .gxa-scale-card input,
+  .gxa-scale-card select,
+  .gxa-scale-card textarea {
+    font-size: 16px !important;
+  }
+
   .gxa-scale-options-binary {
     grid-template-columns: 1fr !important;
     gap: 10px !important;
