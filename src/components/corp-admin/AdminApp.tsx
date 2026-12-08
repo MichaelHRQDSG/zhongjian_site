@@ -12,7 +12,7 @@ import {
   scopeDataset,
   type PeriodKey,
 } from '@/lib/corp-admin-metrics';
-import { browserLogoUrl, clearEnterpriseToken } from '@/lib/enterprise-auth';
+import { browserLogoUrl, clearEnterpriseToken, fetchEnterpriseAuthStatus } from '@/lib/enterprise-auth';
 import { clearEnterpriseOnboardingLocal } from '@/lib/enterprise-onboarding-progress';
 import type { CorpAdminDataset } from '@/types/corp-admin';
 import AdmAlerts from './Alerts';
@@ -104,6 +104,26 @@ export default function CorpAdminApp({
   const [alertId, setAlertId] = useState<string | null>(null);
   const [drawerKey, setDrawerKey] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [resolvedUser, setResolvedUser] = useState(sessionUser);
+
+  useEffect(() => {
+    setResolvedUser(sessionUser);
+  }, [sessionUser]);
+
+  useEffect(() => {
+    if (resolvedUser) return undefined;
+    let cancelled = false;
+    fetchEnterpriseAuthStatus(apiBaseUrl, slug)
+      .then((status) => {
+        if (!cancelled && status.authenticated && status.profile?.role === 'admin') {
+          setResolvedUser(status.profile);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, resolvedUser, slug]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -158,6 +178,11 @@ export default function CorpAdminApp({
         file.filename || `${dataset.enterprise.companyName || '企业'}-企业管理后台档案汇总.xlsx`,
       );
     } catch (error: unknown) {
+      if (error instanceof CorpAdminApiError && error.status === 401) {
+        clearEnterpriseToken(slug);
+        window.location.reload();
+        return;
+      }
       setExportError(error instanceof Error ? error.message : '导出失败，请稍后重试');
     } finally {
       setExporting(false);
@@ -165,12 +190,12 @@ export default function CorpAdminApp({
   };
 
   const handleLogout = () => {
-    clearEnterpriseOnboardingLocal(slug, sessionUser?.id);
+    clearEnterpriseOnboardingLocal(slug, resolvedUser?.id);
     clearEnterpriseToken(slug);
     window.location.assign(homeHref);
   };
 
-  const displayUser = (sessionUser?.realName || sessionUser?.username || '企业管理员').trim();
+  const displayUser = (resolvedUser?.realName || resolvedUser?.username || '企业管理员').trim();
   const logoUrl = browserLogoUrl(dataset?.enterprise.logoUrl || branding.logoUrl);
   const siteName = dataset?.enterprise.siteName || branding.siteName || '企业 EAP';
   const companyName = dataset?.enterprise.companyName || branding.companyName || '';

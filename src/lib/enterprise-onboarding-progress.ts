@@ -20,6 +20,7 @@ export interface OnboardingSubmittedReport {
   scoringType?: string;
   resultSummary?: string;
   result?: unknown;
+  reportStructure?: unknown;
   submittedAt?: string | null;
   completedAt?: string | null;
 }
@@ -175,6 +176,9 @@ function normalizeSnapshot(raw: unknown): OnboardingProgressSnapshot | null {
           resultSummary:
             item.resultSummary != null ? String(item.resultSummary) : undefined,
           result: item.result,
+          ...(item.reportStructure && typeof item.reportStructure === "object"
+            ? { reportStructure: item.reportStructure }
+            : {}),
           submittedAt:
             typeof item.submittedAt === "string" ? item.submittedAt : null,
           completedAt:

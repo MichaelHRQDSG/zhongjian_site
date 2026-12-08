@@ -30,13 +30,15 @@ export default async function EnterpriseHomePage({
   ]);
   if (!branding) notFound();
 
+  const canonicalSlug = branding.slug || slug.toLowerCase();
+
   return (
     <DesignV1
       branding={branding}
       articles={articlesFromApi(branding.articles) ?? ARTICLES}
       counselors={counselors.items}
-      homeHref={`/${slug}`}
-      onboardingHref={`/${slug}/onboarding`}
+      homeHref={`/${canonicalSlug}`}
+      onboardingHref={`/${canonicalSlug}/onboarding`}
       // 首页对未登录访客开放，但企业专属图文要登录后才下发，这里显示“登录后查看”
       contentLocked={Boolean(branding.loginRequired && !branding.authenticated)}
     />

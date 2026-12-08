@@ -25,14 +25,16 @@ export default async function EnterpriseOnboardingPage({
       ? payload.sessionUser.id
       : null;
 
+  const canonicalSlug = payload.slug || slug.toLowerCase();
+
   return (
     <OnboardingAssessment
       companyName={payload.companyName}
       siteName={payload.siteName}
       logoUrl={payload.logoUrl}
       slogan={payload.slogan}
-      homeHref={`/${slug}`}
-      slug={slug}
+      homeHref={`/${canonicalSlug}`}
+      slug={canonicalSlug}
       accountId={accountId}
       // 同源空串 → 浏览器打 /api/...，由 Next rewrite 到本机 backend（勿注 127.0.0.1）
       apiBaseUrl={getBrowserAssessmentApiBaseUrl()}

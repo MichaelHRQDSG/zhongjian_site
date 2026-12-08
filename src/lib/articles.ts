@@ -1,4 +1,4 @@
-import { resolveApiBaseUrl } from "@/lib/backend-env";
+import { resolvePublicBaseUrl } from "@/lib/backend-env";
 
 export type Article = {
   slug: string;
@@ -218,16 +218,22 @@ export function articlesFromApi(list: unknown): Article[] | null {
     const body = String(source.body || "").trim();
     const paragraphs = body.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
     const imageUrl = String(source.imageUrl || "").trim();
-    const apiBase = resolveApiBaseUrl({ preferAssessment: true }).replace(/\/$/, "");
-    const img = !imageUrl
-      ? "/assets/article-night.jpg"
-      : /^https?:/i.test(imageUrl) || imageUrl.startsWith("data:")
-        ? imageUrl
-        : imageUrl.startsWith("/static/")
-          ? `${apiBase}${imageUrl}`
-          : imageUrl.startsWith("/")
-            ? imageUrl
-            : `/${imageUrl}`;
+    const publicBase = resolvePublicBaseUrl().replace(/\/$/, "");
+    let img = "/assets/article-night.jpg";
+    if (imageUrl) {
+      if (imageUrl.startsWith("data:")) {
+        img = imageUrl;
+      } else if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(imageUrl)) {
+        const path = imageUrl.replace(/^https?:\/\/[^/]+/i, "") || "/";
+        img = publicBase ? `${publicBase}${path}` : path;
+      } else if (/^https?:/i.test(imageUrl)) {
+        img = imageUrl;
+      } else if (imageUrl.startsWith("/static/")) {
+        img = publicBase ? `${publicBase}${imageUrl}` : imageUrl;
+      } else {
+        img = imageUrl.startsWith("/") ? imageUrl : `/${imageUrl}`;
+      }
+    }
     const tags = Array.isArray(source.tags)
       ? source.tags.map((tag) => String(tag || "").trim()).filter(Boolean)
       : [];

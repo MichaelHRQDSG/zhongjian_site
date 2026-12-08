@@ -25,56 +25,66 @@ function canUseWindow() {
   return typeof window !== "undefined";
 }
 
+function normalizeAuthSlug(slug: string): string {
+  return String(slug || "").trim().toLowerCase();
+}
+
 export function enterpriseTokenStorageKey(slug: string) {
-  return `${TOKEN_PREFIX}${slug}`;
+  return `${TOKEN_PREFIX}${normalizeAuthSlug(slug)}`;
 }
 
 export function readEnterpriseToken(slug: string): string {
-  if (!slug) return "";
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized) return "";
   if (canUseWindow()) {
-    return window.localStorage.getItem(enterpriseTokenStorageKey(slug)) || "";
+    return window.localStorage.getItem(enterpriseTokenStorageKey(normalized)) || "";
   }
   return "";
 }
 
 export function writeEnterpriseToken(slug: string, token: string) {
-  if (!slug || !canUseWindow()) return;
-  window.localStorage.setItem(enterpriseTokenStorageKey(slug), token);
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || !canUseWindow()) return;
+  window.localStorage.setItem(enterpriseTokenStorageKey(normalized), token);
   const maxAge = 60 * 60 * 24 * 7;
-  document.cookie = `${COOKIE_PREFIX}${slug}=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+  document.cookie = `${COOKIE_PREFIX}${normalized}=${encodeURIComponent(token)}; path=/; max-age=${maxAge}; SameSite=Lax`;
 }
 
 export function enterpriseAccountStorageKey(slug: string) {
-  return `${ACCOUNT_PREFIX}${slug}`;
+  return `${ACCOUNT_PREFIX}${normalizeAuthSlug(slug)}`;
 }
 
 /** 缓存当前登录人员 Id，供 visitorKey / 进度按账号隔离。 */
 export function writeEnterpriseAccountId(slug: string, accountId?: number | string | null) {
-  if (!slug || !canUseWindow()) return;
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || !canUseWindow()) return;
   if (accountId == null || accountId === "") {
-    window.localStorage.removeItem(enterpriseAccountStorageKey(slug));
+    window.localStorage.removeItem(enterpriseAccountStorageKey(normalized));
     return;
   }
-  window.localStorage.setItem(enterpriseAccountStorageKey(slug), String(accountId));
+  window.localStorage.setItem(enterpriseAccountStorageKey(normalized), String(accountId));
 }
 
 export function readEnterpriseAccountId(slug: string): number | null {
-  if (!slug || !canUseWindow()) return null;
-  const raw = window.localStorage.getItem(enterpriseAccountStorageKey(slug)) || "";
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || !canUseWindow()) return null;
+  const raw = window.localStorage.getItem(enterpriseAccountStorageKey(normalized)) || "";
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 export function clearEnterpriseAccountId(slug: string) {
-  if (!slug || !canUseWindow()) return;
-  window.localStorage.removeItem(enterpriseAccountStorageKey(slug));
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || !canUseWindow()) return;
+  window.localStorage.removeItem(enterpriseAccountStorageKey(normalized));
 }
 
 export function clearEnterpriseToken(slug: string) {
-  if (!slug || !canUseWindow()) return;
-  window.localStorage.removeItem(enterpriseTokenStorageKey(slug));
-  clearEnterpriseAccountId(slug);
-  document.cookie = `${COOKIE_PREFIX}${slug}=; path=/; max-age=0; SameSite=Lax`;
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || !canUseWindow()) return;
+  window.localStorage.removeItem(enterpriseTokenStorageKey(normalized));
+  clearEnterpriseAccountId(normalized);
+  document.cookie = `${COOKIE_PREFIX}${normalized}=; path=/; max-age=0; SameSite=Lax`;
 }
 
 export function authHeaders(slug: string, extra?: HeadersInit): Headers {

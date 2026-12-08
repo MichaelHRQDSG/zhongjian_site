@@ -1,8 +1,9 @@
 /** 与小程序站点文案对齐的公开内容拉取 */
 
-import { resolveApiBaseUrl } from "@/lib/backend-env";
+import { resolveApiBaseUrl, resolvePublicBaseUrl } from "@/lib/backend-env";
 
 const API_BASE_URL = resolveApiBaseUrl({ preferAssessment: true });
+const PUBLIC_BASE_URL = resolvePublicBaseUrl();
 
 export interface SitePageContent {
   title: string;
@@ -68,8 +69,15 @@ export const FALLBACK_CONTACT_INTRO: SitePageContent = {
 function resolveAssistantQrcodeUrl(url?: string | null): string | undefined {
   const value = (url || "").trim();
   if (!value) return undefined;
-  if (/^https?:\/\//i.test(value) || value.startsWith("data:")) return value;
-  if (value.startsWith("/static/")) return `${API_BASE_URL}${value}`;
+  if (value.startsWith("data:")) return value;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(value)) {
+    const path = value.replace(/^https?:\/\/[^/]+/i, "") || "/";
+    return PUBLIC_BASE_URL ? `${PUBLIC_BASE_URL}${path}` : path;
+  }
+  if (/^https?:\/\//i.test(value)) return value;
+  if (value.startsWith("/static/")) {
+    return PUBLIC_BASE_URL ? `${PUBLIC_BASE_URL}${value}` : value;
+  }
   return value.startsWith("/") ? value : `/${value}`;
 }
 

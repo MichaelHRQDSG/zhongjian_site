@@ -229,15 +229,16 @@ const API_BASE_URL = resolveApiBaseUrl({ preferAssessment: true });
 const PUBLIC_BASE_URL = resolvePublicBaseUrl();
 
 async function enterpriseAuthHeader(slug?: string): Promise<HeadersInit> {
-  if (!slug) return {};
+  const normalized = String(slug || "").trim().toLowerCase();
+  if (!normalized) return {};
   if (typeof window !== "undefined") {
-    const token = window.localStorage.getItem(`eap_ent_token_${slug}`) || "";
+    const token = window.localStorage.getItem(`eap_ent_token_${normalized}`) || "";
     return token ? { Authorization: `Bearer ${token}` } : {};
   }
   try {
     const { cookies } = await import("next/headers");
     const store = await cookies();
-    const raw = store.get(`eap_ent_${slug}`)?.value || "";
+    const raw = store.get(`eap_ent_${normalized}`)?.value || "";
     const token = raw ? decodeURIComponent(raw) : "";
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {

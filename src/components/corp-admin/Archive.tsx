@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
-import { fetchCorpAdminRespondentDetail } from '@/lib/corp-admin-api';
+import { CorpAdminApiError, fetchCorpAdminRespondentDetail } from '@/lib/corp-admin-api';
+import { clearEnterpriseToken } from '@/lib/enterprise-auth';
 import {
   EMPTY_GROUP_VALUE,
   FOLLOW_UP_META,
@@ -554,6 +555,11 @@ export function AdmArchiveDrawer({
       .then((res) => setDetail(res))
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
+        if (err instanceof CorpAdminApiError && err.status === 401) {
+          clearEnterpriseToken(slug);
+          window.location.reload();
+          return;
+        }
         setDetailError(err instanceof Error ? err.message : '加载档案详情失败');
       });
     return () => controller.abort();

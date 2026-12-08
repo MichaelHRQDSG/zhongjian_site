@@ -34,11 +34,13 @@ export default async function EnterpriseAdminPage({
     return null;
   }
 
+  const canonicalSlug = payload.slug || slug.toLowerCase();
+
   return (
     <CorpAdminApp
-      slug={slug}
+      slug={canonicalSlug}
       apiBaseUrl={getBrowserAssessmentApiBaseUrl()}
-      homeHref={`/${slug}`}
+      homeHref={`/${canonicalSlug}`}
       branding={{
         companyName: payload.companyName,
         siteName: payload.siteName,
