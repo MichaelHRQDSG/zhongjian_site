@@ -3302,7 +3302,7 @@ const ZjBars = ({ items, primary }) => (
             </span>
           </div>
           <div style={{ position: 'relative', height: 8, borderRadius: 4, background: '#EEF1F6', overflow: 'hidden' }}>
-            <div style={{ width: `${Math.max(item.ratio * 100, item.score > item.min ? 2 : 0)}%`, height: '100%', background: tone.color, borderRadius: 4, transition: 'width .8s ease' }}/>
+            <div style={{ width: `${Math.max(clamp01(item.ratio) * 100, 4)}%`, height: '100%', background: tone.color, borderRadius: 4, transition: 'width .8s ease' }}/>
             {item.markers.map((marker) => (
               <div
                 key={marker.label}
@@ -3805,7 +3805,7 @@ const RadarChart = ({ items, primary }) => {
   const angles = items.map((_, index) => ((-90 + index * (360 / Math.max(count, 1))) * Math.PI) / 180);
 
   const points = items.map((item, i) => {
-    const r = clamp01(item.ratio) * maxR;
+    const r = Math.max(0.08, clamp01(item.ratio)) * maxR;
     return [cx + r * Math.cos(angles[i]), cy + r * Math.sin(angles[i])];
   });
   const pointsStr = points.map(p => p.join(',')).join(' ');
@@ -3824,17 +3824,7 @@ const RadarChart = ({ items, primary }) => {
         {axisEnd.map((p, i) => (
           <line key={i} x1={cx} y1={cy} x2={p[0]} y2={p[1]} stroke="#E8ECF3" strokeWidth="0.7"/>
         ))}
-        <polygon points={pointsStr} fill={`${primary}25`} stroke={primary} strokeWidth="2"/>
-        {points.map((p, i) => (
-          <circle key={i} cx={p[0]} cy={p[1]} r="5" fill="#fff" stroke={toneStyle(items[i].tone, primary).color} strokeWidth="2.5"/>
-        ))}
-        {points.map((p, i) => {
-          const x = p[0] + Math.cos(angles[i]) * 4;
-          const y = p[1] + Math.sin(angles[i]) * 4 - 16;
-          return (
-            <text key={i} x={x} y={y} textAnchor="middle" fontSize="11" fontWeight="700" fill={toneStyle(items[i].tone, primary).color}>{formatVisualScore(items[i].score)}</text>
-          );
-        })}
+        <polygon points={pointsStr} fill={primary} fillOpacity="0.22" stroke={primary} strokeWidth="2" strokeLinejoin="miter"/>
         {labelPos.map((p, i) => {
           const lines = wrapRadarLabel(items[i].label);
           return (

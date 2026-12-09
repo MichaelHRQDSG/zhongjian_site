@@ -319,21 +319,16 @@ class ReportCanvas {
       ctx.strokeStyle = COLORS.border;
       ctx.stroke();
     }
-    const points = items.map((item, i) => pointAt(i, Math.max(0.04, item.ratio)));
+    const points = items.map((item, i) => pointAt(i, Math.max(0.08, item.ratio)));
     ctx.beginPath();
     points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = hexAlpha(COLORS.primary, 0.18);
+    ctx.fillStyle = hexAlpha(COLORS.primary, 0.22);
     ctx.fill();
     ctx.strokeStyle = COLORS.primary;
     ctx.lineWidth = 2;
+    ctx.lineJoin = "miter";
     ctx.stroke();
-    items.forEach((item, i) => {
-      ctx.beginPath();
-      ctx.arc(points[i].x, points[i].y, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = TONE_COLORS[item.tone] || COLORS.primary;
-      ctx.fill();
-    });
     ctx.font = `600 10px ${SANS}`;
     ctx.fillStyle = COLORS.muted;
     ctx.textAlign = "center";
