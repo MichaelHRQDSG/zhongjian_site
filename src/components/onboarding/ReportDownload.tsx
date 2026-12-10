@@ -8,6 +8,7 @@ import {
   isRestrictedInAppBrowser,
   type ReportPdfOptions,
 } from '@/lib/download-report-pdf';
+import { OpenInBrowserGuide } from '@/components/onboarding/OpenInBrowserGuide';
 import {
   ReportDownloadRequestError,
   isLocalHostname,
@@ -26,6 +27,9 @@ type Phase = 'loading' | 'inapp' | 'ready' | 'downloading' | 'done' | 'error';
 export default function ReportDownload({ slug, apiBaseUrl }: { slug: string; apiBaseUrl: string }) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [message, setMessage] = useState('');
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideLines, setGuideLines] = useState<string[]>([]);
+  const closeGuide = useCallback(() => setGuideOpen(false), []);
   const optionsRef = useRef<ReportPdfOptions | null>(null);
   const startedRef = useRef(false);
   const homeHref = `/${slug}`;
@@ -53,6 +57,8 @@ export default function ReportDownload({ slug, apiBaseUrl }: { slug: string; api
     startedRef.current = true;
 
     if (isRestrictedInAppBrowser()) {
+      setGuideLines(getOpenInBrowserGuideLines());
+      setGuideOpen(true);
       setPhase('inapp');
       return;
     }
@@ -91,26 +97,23 @@ export default function ReportDownload({ slug, apiBaseUrl }: { slug: string; api
 
   if (phase === 'inapp') {
     return (
-      <div className="relative min-h-screen bg-[#0F2E5F] px-6 pb-12 pt-40 text-white">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 160 140"
-          className="absolute right-2 top-1 h-[140px] w-[160px]"
-          fill="none"
-        >
-          <path d="M 28 128 C 52 78, 108 48, 142 18" stroke="#fff" strokeWidth="3" strokeDasharray="8 8" />
-          <path d="M 128 16 L 144 16 L 140 32" stroke="#fff" strokeWidth="3" />
-        </svg>
-        <div className="mx-auto max-w-md text-center">
-          {getOpenInBrowserGuideLines().map((line) => (
-            <p key={line} className="text-lg font-semibold leading-9">
-              {line}
-            </p>
-          ))}
-          <p className="mt-6 text-sm leading-6 text-white/80">
-            在系统浏览器中打开后会自动下载本人本次的测评报告，无需重新登录。链接 10 分钟内有效，仅可使用一次。
+      <div className="grid min-h-screen place-items-center bg-[#F3F5F8] px-4 py-12">
+        <div className="w-full max-w-md rounded-xl border border-[#E6EAF0] bg-white p-8 text-center shadow-sm">
+          <h1 className="text-lg font-bold text-[#0F2E5F]">下载测评报告</h1>
+          <p className="mt-3 text-sm leading-6 text-[#4A5A78]">
+            请点击右上角 ···，选择「在浏览器打开」下载报告
           </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <button
+              className="rounded-lg bg-[#1E4C9A] px-4 py-2 text-sm font-medium text-white hover:bg-[#0F2E5F]"
+              type="button"
+              onClick={() => setGuideOpen(true)}
+            >
+              查看操作指引
+            </button>
+          </div>
         </div>
+        <OpenInBrowserGuide open={guideOpen} lines={guideLines} onClose={closeGuide} />
       </div>
     );
   }
