@@ -595,6 +595,15 @@ function buildMatch(
   return match;
 }
 
+/** 报告详解里每组的总分项（组合量表里母量表的「总分」）排在子维度前面，其余保持原顺序。 */
+function totalItemsFirst(items: VisualScore[]): VisualScore[] {
+  const totals = items.filter((item) => item.id.endsWith("-total"));
+  if (!totals.length || totals.length === items.length) {
+    return items;
+  }
+  return [...totals, ...items.filter((item) => !item.id.endsWith("-total"))];
+}
+
 export function buildReportVisualModel(
   assessment: VisualAssessmentInput,
   result: VisualResultInput,
@@ -730,6 +739,9 @@ export function buildReportVisualModel(
     }
   } else if (topLevel.length) {
     groups.push({ title: "", items: topLevel });
+  }
+  for (const group of groups) {
+    group.items = totalItemsFirst(group.items);
   }
 
   const radarCandidates = topLevel.filter((item) => !item.id.endsWith("-total"));

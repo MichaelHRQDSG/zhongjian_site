@@ -3628,6 +3628,11 @@ const StepReport = ({
         <ZjScorePanel item={hero} title="结果解读" primary={primary}/>
       ) : null}
 
+      {/* 总分解读放在报告开头、各维度之前；未配置总分时不显示 */}
+      {model?.kind === 'profile' && hero ? (
+        <ZjScorePanel item={hero} title={`${hero.title || '总分'}解读`} primary={primary}/>
+      ) : null}
+
       {model?.quadrants?.length ? (
         <div className="gxa-report-grid" style={{ display: 'grid', gridTemplateColumns: model.quadrants.length > 1 ? '1fr 1fr' : '1fr', gap: 24, marginTop: 24 }}>
           {model.quadrants.map((quadrant) => (
@@ -3681,11 +3686,6 @@ const StepReport = ({
             </div>
           ))}
         </div>
-      ) : null}
-
-      {/* 总分单独放最后；未配置总分时不显示 */}
-      {model?.kind === 'profile' && hero ? (
-        <ZjScorePanel item={hero} title={`${hero.title || '总分'}解读`} primary={primary}/>
       ) : null}
 
       {isMatch && match ? (
