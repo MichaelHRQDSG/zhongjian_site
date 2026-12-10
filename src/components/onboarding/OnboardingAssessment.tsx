@@ -3472,13 +3472,24 @@ const StepReport = ({
   const concernCount = topItems.filter((item) => item.tone === 'moderate' || item.tone === 'severe').length;
   let ring = null;
   if (hero) {
-    ring = {
-      progress: hero.ratio * 100,
-      value: formatVisualScore(hero.score),
-      caption: model.kind === 'score' ? '量表总分' : (hero.title || '总分'),
-      sub: `满分 ${formatVisualScore(hero.max)}`,
-      level: hero.level || '—',
-    };
+    if (hero.conditional) {
+      ring = {
+        conditional: true,
+        progress: 100,
+        value: hero.level || '—',
+        caption: hero.title || '综合判定',
+        sub: '条件组合判定',
+        level: hero.level || '—',
+      };
+    } else {
+      ring = {
+        progress: hero.ratio * 100,
+        value: formatVisualScore(hero.score),
+        caption: model.kind === 'score' ? '量表总分' : (hero.title || '总分'),
+        sub: `满分 ${formatVisualScore(hero.max)}`,
+        level: hero.level || '—',
+      };
+    }
   } else if (topItems.length) {
     ring = {
       progress: ((topItems.length - concernCount) / topItems.length) * 100,
@@ -3603,11 +3614,27 @@ const StepReport = ({
                   strokeLinecap="round" transform="rotate(-90 80 80)"
                   style={{ transition: 'stroke-dasharray 1s ease' }}/>
             </svg>
-              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '0 14px' }}>
                 <div style={{ fontSize: 11, opacity: .8, letterSpacing: 1, maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ring.caption}</div>
-                <div className="gxa-report-score-num" style={{ fontSize: 40, fontWeight: 700, fontFamily: SERIF, lineHeight: 1.1, marginTop: 2 }}>{ring.value}</div>
-                <div style={{ fontSize: 11, opacity: .75 }}>{ring.sub}</div>
-                <div style={{ fontSize: 11, marginTop: 5, background: 'rgba(255,255,255,.18)', padding: '2px 10px', borderRadius: 3, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ring.level}</div>
+                <div
+                  className="gxa-report-score-num"
+                  style={{
+                    fontSize: ring.conditional
+                      ? (String(ring.value).length > 4 ? 18 : String(ring.value).length > 2 ? 22 : 28)
+                      : 40,
+                    fontWeight: 700,
+                    fontFamily: SERIF,
+                    lineHeight: 1.2,
+                    marginTop: ring.conditional ? 6 : 2,
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {ring.value}
+                </div>
+                <div style={{ fontSize: 11, opacity: .75, marginTop: ring.conditional ? 6 : 0 }}>{ring.sub}</div>
+                {!ring.conditional ? (
+                  <div style={{ fontSize: 11, marginTop: 5, background: 'rgba(255,255,255,.18)', padding: '2px 10px', borderRadius: 3, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ring.level}</div>
+                ) : null}
             </div>
           </div>
           ) : matchImage ? (
