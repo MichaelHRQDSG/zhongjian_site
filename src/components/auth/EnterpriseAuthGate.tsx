@@ -76,6 +76,7 @@ export function EnterpriseAuthGate({
   // undefined = 未打开；null = 从顶部“登录”按钮打开（无目标页）；字符串 = 登录后要前往的地址
   const [loginTarget, setLoginTarget] = useState<string | null | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [passwordResetOpen, setPasswordResetOpen] = useState(false);
 
   const handoffFromQuery = searchParams.get(ENTERPRISE_HANDOFF_QUERY_KEY) || '';
 
@@ -156,6 +157,7 @@ export function EnterpriseAuthGate({
   }, [isReportDownload, loadedToken, slug]);
 
   const closeLogin = useCallback(() => setLoginTarget(undefined), []);
+  const closePasswordReset = useCallback(() => setPasswordResetOpen(false), []);
 
   if (!slug || isReportDownload) return <>{children}</>;
 
@@ -163,6 +165,18 @@ export function EnterpriseAuthGate({
   const homeHref = `/${slug}`;
   const adminHref = adminHrefFromEnterpriseSlug(slug);
   const isAdminUser = status?.authenticated && status?.profile?.role === 'admin';
+  const canResetPassword = status?.authenticated && status?.profile?.hasPhone;
+  const passwordResetDialog = canResetPassword && passwordResetOpen ? (
+    <EnterpriseLoginDialog
+      apiBaseUrl={apiBaseUrl}
+      brand={brand}
+      slug={slug}
+      targetLabel=""
+      passwordReset
+      onClose={closePasswordReset}
+      onSuccess={() => undefined}
+    />
+  ) : null;
   const logout = () => {
     clearEnterpriseOnboardingLocal(slug, status?.profile?.id);
     clearEnterpriseToken(slug);
@@ -181,6 +195,7 @@ export function EnterpriseAuthGate({
             profile={status.authenticated ? status.profile : null}
             onLogin={() => setLoginTarget(null)}
             onLogout={logout}
+            onResetPassword={canResetPassword ? () => setPasswordResetOpen(true) : undefined}
             onManageProfile={
               status.authenticated && status.profile && !isAdminUser
                 ? () => setProfileOpen(true)
@@ -189,6 +204,7 @@ export function EnterpriseAuthGate({
           />
         ) : null}
         {children}
+        {passwordResetDialog}
         {needsLogin && loginTarget !== undefined ? (
           <EnterpriseLoginDialog
             apiBaseUrl={apiBaseUrl}
@@ -285,10 +301,12 @@ export function EnterpriseAuthGate({
           profile={status.profile}
           onLogin={() => undefined}
           onLogout={logout}
+          onResetPassword={canResetPassword ? () => setPasswordResetOpen(true) : undefined}
           onManageProfile={!isAdminUser ? () => setProfileOpen(true) : undefined}
         />
       ) : null}
       {children}
+      {passwordResetDialog}
       {status.loginRequired && status.profile && !isAdminUser ? (
         <EnterpriseProfileDialog
           apiBaseUrl={apiBaseUrl}

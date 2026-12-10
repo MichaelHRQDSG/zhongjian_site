@@ -6,7 +6,10 @@ import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   browserLogoUrl,
   loginEnterpriseSite,
+  loginEnterpriseSiteBySms,
   loginErrorText,
+  resetEnterprisePassword,
+  sendEnterpriseSmsCode,
   type EnterpriseAuthStatus,
   type EnterpriseSiteProfile,
 } from '@/lib/enterprise-auth';
@@ -173,25 +176,89 @@ function BrandMark({
 
 const INPUT_CLASS =
   'h-12 w-full rounded-xl border border-[#D9DFEA] bg-[#F7F9FC] text-base text-[var(--color-text-body)] outline-none transition placeholder:text-[#A3ADBF] focus:border-[var(--color-primary)] focus:bg-white focus:ring-4 focus:ring-[rgba(30,76,154,0.12)]';
+const SUBMIT_CLASS =
+  'mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] text-[15px] font-semibold tracking-[0.12em] text-white shadow-[0_14px_28px_-14px_rgba(30,76,154,0.85)] transition hover:bg-[var(--color-primary-dark)] disabled:cursor-not-allowed disabled:bg-[#9DB0D1] disabled:shadow-none';
+const TEXT_ACTION_CLASS =
+  'text-sm font-medium text-[var(--color-primary)] hover:underline disabled:opacity-60';
 
 function prefersPointerFocus() {
   // 手机上自动聚焦会立刻弹出键盘、挡住说明文字，只在有鼠标的设备上自动聚焦
   return typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
 }
 
-export function EnterpriseLoginForm({
-  apiBaseUrl,
-  slug,
-  autoFocus = false,
-  onBusyChange,
-  onSuccess,
-}: {
+type EnterpriseLoginFormProps = {
   apiBaseUrl: string;
   slug: string;
   autoFocus?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onSuccess: (profile: EnterpriseSiteProfile | null) => void;
-}) {
+};
+
+function LoginFormError({ error }: { error: string }) {
+  if (!error) return null;
+  return (
+    <div
+      className="mt-4 flex items-start gap-2 rounded-xl border border-[rgba(200,22,29,0.18)] bg-[rgba(200,22,29,0.05)] px-3.5 py-2.5 text-[13px] leading-5 text-[var(--color-accent)]"
+      role="alert"
+    >
+      <AlertIcon className="mt-px shrink-0" size={16} />
+      <span>{error}</span>
+    </div>
+  );
+}
+
+function EnterpriseLoginForm({ onBusyChange, ...props }: EnterpriseLoginFormProps) {
+  const [mode, setMode] = useState<'password' | 'sms' | 'reset'>('password');
+  const [busy, setBusy] = useState(false);
+  const setFormBusy = (value: boolean) => {
+    setBusy(value);
+    onBusyChange?.(value);
+  };
+
+  return (
+    <>
+      {mode !== 'reset' ? (
+        <div aria-label="登录方式" className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-[#F1F4F9] p-1" role="group">
+          {(['password', 'sms'] as const).map((option) => (
+            <button
+              key={option}
+              aria-pressed={option === mode}
+              className="rounded-lg px-2 py-2 text-sm font-medium text-[var(--color-text-muted)] aria-pressed:bg-white aria-pressed:text-[var(--color-primary)] aria-pressed:shadow-sm"
+              disabled={busy}
+              type="button"
+              onClick={() => setMode(option)}
+            >
+              {option === 'password' ? '账号密码' : '短信验证码'}
+            </button>
+          ))}
+        </div>
+      ) : <h3 className="mt-5 text-base font-semibold">修改密码</h3>}
+      {mode === 'password' ? (
+        <EnterprisePasswordLoginForm {...props} onBusyChange={setFormBusy} />
+      ) : (
+        <EnterpriseSmsForm key={mode} {...props} reset={mode === 'reset'} onBusyChange={setFormBusy} />
+      )}
+      <div className="mt-4 text-center">
+        <button
+          className={TEXT_ACTION_CLASS}
+          disabled={busy}
+          type="button"
+          onClick={() => setMode(mode === 'reset' ? 'password' : 'reset')}
+        >
+          {mode === 'reset' ? '返回登录' : '修改密码'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function EnterprisePasswordLoginForm({
+  apiBaseUrl,
+  slug,
+  autoFocus = false,
+  onBusyChange,
+  onSuccess,
+}: EnterpriseLoginFormProps) {
   const ids = useId();
   const usernameRef = useRef<HTMLInputElement>(null);
   const [username, setUsername] = useState('');
@@ -285,18 +352,10 @@ export function EnterpriseLoginForm({
         </button>
       </div>
 
-      {error ? (
-        <div
-          className="mt-4 flex items-start gap-2 rounded-xl border border-[rgba(200,22,29,0.18)] bg-[rgba(200,22,29,0.05)] px-3.5 py-2.5 text-[13px] leading-5 text-[var(--color-accent)]"
-          role="alert"
-        >
-          <AlertIcon className="mt-px shrink-0" size={16} />
-          <span>{error}</span>
-        </div>
-      ) : null}
+      <LoginFormError error={error} />
 
       <button
-        className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] text-[15px] font-semibold tracking-[0.12em] text-white shadow-[0_14px_28px_-14px_rgba(30,76,154,0.85)] transition hover:bg-[var(--color-primary-dark)] disabled:cursor-not-allowed disabled:bg-[#9DB0D1] disabled:shadow-none"
+        className={SUBMIT_CLASS}
         disabled={!canSubmit}
         type="submit"
       >
@@ -313,9 +372,193 @@ export function EnterpriseLoginForm({
         )}
       </button>
 
-      <p className="mt-4 text-center text-xs leading-5 text-[var(--color-text-faint)]">
-        账号由所在企业统一发放；忘记密码或无法登录，请联系本企业 EAP 管理员
-      </p>
+    </form>
+  );
+}
+
+function EnterpriseSmsForm({
+  apiBaseUrl,
+  slug,
+  reset,
+  onBusyChange,
+  onSuccess,
+}: EnterpriseLoginFormProps & { reset: boolean }) {
+  const ids = useId();
+  const codeRef = useRef<HTMLInputElement>(null);
+  const [phone, setPhone] = useState('');
+  const [code, setCode] = useState('');
+  const [codeLength, setCodeLength] = useState<number>();
+  const [countdown, setCountdown] = useState(0);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'sending' | 'submitting' | 'success'>('idle');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const validPhone = /^1[0-9]{10}$/.test(phone);
+  const validCode = codeLength ? code.length === codeLength : code.length >= 4 && code.length <= 8;
+  const codeSlots = codeLength ?? Math.max(6, code.length);
+  const busy = phase !== 'idle';
+
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timeout = window.setTimeout(() => setCountdown(countdown - 1), 1000);
+    return () => window.clearTimeout(timeout);
+  }, [countdown]);
+
+  async function sendCode() {
+    if (busy || !validPhone || countdown > 0) return;
+    setError('');
+    setMessage('');
+    setPhase('sending');
+    onBusyChange?.(true);
+    try {
+      const response = await sendEnterpriseSmsCode(apiBaseUrl, slug, phone, reset ? 'reset_password' : 'login');
+      setCodeLength(response.codeLength);
+      setCountdown(response.resendIn);
+      setMessage('验证码已发送');
+      window.requestAnimationFrame(() => codeRef.current?.focus());
+    } catch (err) {
+      setError(loginErrorText(err));
+    } finally {
+      setPhase('idle');
+      onBusyChange?.(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !validPhone || !validCode) return;
+    setError('');
+    setMessage('');
+    if (reset && (!password.trim() || password.length < 6 || new TextEncoder().encode(password).length > 72)) {
+      setError('请输入 6–32 位新密码，且最多为 72 字节');
+      return;
+    }
+    if (reset && password !== confirmPassword) {
+      setError('两次输入的新密码不一致');
+      return;
+    }
+    setPhase('submitting');
+    onBusyChange?.(true);
+    try {
+      if (reset) {
+        await resetEnterprisePassword(apiBaseUrl, slug, phone, code, password);
+        setCode('');
+        setPassword('');
+        setConfirmPassword('');
+        setPhase('success');
+        onBusyChange?.(false);
+      } else {
+        const result = await loginEnterpriseSiteBySms(apiBaseUrl, slug, phone, code);
+        setPhase('success');
+        onSuccess(result.profile);
+      }
+    } catch (err) {
+      setError(loginErrorText(err));
+      setPhase('idle');
+      onBusyChange?.(false);
+    }
+  }
+
+  if (reset && phase === 'success') {
+    return <p className="mt-5 rounded-xl bg-[#F1F4F9] p-4 text-sm" role="status">密码已修改，下次可使用企业账号和新密码登录。</p>;
+  }
+
+  return (
+    <form className="mt-5" noValidate onSubmit={submit}>
+      <label className="mb-2 block text-[13px] font-medium" htmlFor={`${ids}-phone`}>手机号</label>
+      <input
+        autoComplete="tel-national"
+        className={`${INPUT_CLASS} px-3`}
+        disabled={busy}
+        id={`${ids}-phone`}
+        name="phone"
+        placeholder="请输入企业已绑定的手机号"
+        type="tel"
+        value={phone}
+        onChange={(event) => {
+          setPhone(event.target.value.replace(/\D/g, '').slice(0, 11));
+          setCode('');
+          setError('');
+          setMessage('');
+        }}
+      />
+      <div className="mb-2 mt-4 flex items-center justify-between gap-2">
+        <label className="text-[13px] font-medium" htmlFor={`${ids}-code`}>短信验证码</label>
+        <button
+          className={`${TEXT_ACTION_CLASS} h-8 shrink-0 rounded-lg border border-[#D9DFEA] px-3`}
+          disabled={busy || !validPhone || countdown > 0}
+          type="button"
+          onClick={() => void sendCode()}
+        >
+          {phase === 'sending' ? '发送中…' : countdown > 0 ? `${countdown} 秒后重发` : '获取验证码'}
+        </button>
+      </div>
+      <div className="group relative">
+        <div aria-hidden="true" className="flex gap-1.5 sm:gap-2">
+          {Array.from({ length: codeSlots }, (_, index) => (
+            <span
+              className={`grid h-11 min-w-0 flex-1 place-items-center rounded-lg border border-[#D9DFEA] bg-[#F7F9FC] text-lg font-semibold ${index === Math.min(code.length, codeSlots - 1) ? 'group-focus-within:border-[var(--color-primary)]' : ''}`}
+              key={index}
+            >
+              {code[index]}
+            </span>
+          ))}
+        </div>
+        <input
+          ref={codeRef}
+          autoComplete="one-time-code"
+          className="absolute inset-0 w-full cursor-text bg-transparent text-base text-transparent caret-transparent outline-none"
+          disabled={busy}
+          id={`${ids}-code`}
+          inputMode="numeric"
+          name="code"
+          type="text"
+          value={code}
+          onChange={(event) => {
+            setCode(event.target.value.replace(/\D/g, '').slice(0, codeLength ?? 8));
+            setError('');
+          }}
+        />
+      </div>
+      {reset ? (
+        <>
+          <label className="mb-2 mt-4 block text-[13px] font-medium" htmlFor={`${ids}-new-password`}>新密码</label>
+          <input
+            autoComplete="new-password"
+            className={`${INPUT_CLASS} px-3`}
+            disabled={busy}
+            id={`${ids}-new-password`}
+            maxLength={32}
+            placeholder="请输入 6–32 位新密码"
+            type="password"
+            value={password}
+            onChange={(event) => { setPassword(event.target.value); setError(''); }}
+          />
+          <label className="mb-2 mt-4 block text-[13px] font-medium" htmlFor={`${ids}-confirm-password`}>确认新密码</label>
+          <input
+            autoComplete="new-password"
+            className={`${INPUT_CLASS} px-3`}
+            disabled={busy}
+            id={`${ids}-confirm-password`}
+            maxLength={32}
+            placeholder="请再次输入新密码"
+            type="password"
+            value={confirmPassword}
+            onChange={(event) => { setConfirmPassword(event.target.value); setError(''); }}
+          />
+        </>
+      ) : null}
+      {message ? <p className="mt-3 text-sm text-[var(--color-text-muted)]" role="status">{message}</p> : null}
+      <LoginFormError error={error} />
+      <button
+        className={SUBMIT_CLASS}
+        disabled={busy || !validPhone || !validCode || (reset && (!password || !confirmPassword))}
+        type="submit"
+      >
+        {phase === 'submitting' || phase === 'success' ? <Spinner /> : null}
+        {phase === 'submitting' ? '提交中…' : phase === 'success' ? '登录成功，正在进入…' : reset ? '确认修改' : '登录'}
+      </button>
     </form>
   );
 }
@@ -362,6 +605,7 @@ export function EnterpriseLoginDialog({
   brand,
   slug,
   targetLabel,
+  passwordReset = false,
   onClose,
   onSuccess,
 }: {
@@ -369,6 +613,7 @@ export function EnterpriseLoginDialog({
   brand: EnterpriseLoginBrand;
   slug: string;
   targetLabel: string;
+  passwordReset?: boolean;
   onClose: () => void;
   onSuccess: (profile: EnterpriseSiteProfile | null) => void;
 }) {
@@ -462,19 +707,28 @@ export function EnterpriseLoginDialog({
         </div>
 
         <h2 className="mt-6 text-[22px] font-bold leading-tight text-[var(--color-text-strong)]" id={titleId} style={SERIF}>
-          账号登录
+          {passwordReset ? '修改密码' : '登录企业站点'}
         </h2>
-        <TargetHint compact label={targetLabel} />
-
-        <EnterpriseLoginForm
-          autoFocus
-          apiBaseUrl={apiBaseUrl}
-          slug={slug}
-          onBusyChange={(busy) => {
-            busyRef.current = busy;
-          }}
-          onSuccess={onSuccess}
-        />
+        {passwordReset ? (
+          <EnterpriseSmsForm
+            apiBaseUrl={apiBaseUrl}
+            slug={slug}
+            reset
+            onBusyChange={(busy) => { busyRef.current = busy; }}
+            onSuccess={onSuccess}
+          />
+        ) : (
+          <>
+            <TargetHint compact label={targetLabel} />
+            <EnterpriseLoginForm
+              autoFocus
+              apiBaseUrl={apiBaseUrl}
+              slug={slug}
+              onBusyChange={(busy) => { busyRef.current = busy; }}
+              onSuccess={onSuccess}
+            />
+          </>
+        )}
         <PrivacyNote className="mt-5" />
       </div>
     </div>
@@ -574,7 +828,7 @@ export function EnterpriseLoginScreen({
 
           <section className="px-6 py-8 sm:px-10 md:py-12">
             <h1 className="text-[24px] font-bold leading-tight text-[var(--color-text-strong)] sm:text-[26px]" style={SERIF}>
-              账号登录
+              登录企业站点
             </h1>
             <TargetHint label={targetLabel} />
             <EnterpriseLoginForm autoFocus apiBaseUrl={apiBaseUrl} slug={slug} onSuccess={onSuccess} />
@@ -595,6 +849,7 @@ export function EnterpriseSessionBar({
   onLogin,
   onLogout,
   onManageProfile,
+  onResetPassword,
 }: {
   brand: EnterpriseLoginBrand;
   profile: EnterpriseSiteProfile | null;
@@ -604,6 +859,7 @@ export function EnterpriseSessionBar({
   onLogout: () => void;
   /** 点击账号名：打开个人信息管理 */
   onManageProfile?: () => void;
+  onResetPassword?: () => void;
 }) {
   const displayName = profile ? (profile.realName || profile.username || '').trim() || '员工' : '';
   const isAdmin = profile?.role === 'admin';
@@ -639,6 +895,15 @@ export function EnterpriseSessionBar({
                 {displayName}
               </span>
             </button>
+            {onResetPassword ? (
+              <button
+                className="shrink-0 text-white/80 underline-offset-2 hover:underline"
+                type="button"
+                onClick={onResetPassword}
+              >
+                修改密码
+              </button>
+            ) : null}
             <button
               className="text-white/60 underline-offset-2 transition hover:text-white hover:underline"
               type="button"

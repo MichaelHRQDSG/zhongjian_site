@@ -12,6 +12,7 @@ export interface EnterpriseSiteProfile {
   role: "employee" | "admin" | string;
   realName?: string;
   empNo?: string;
+  hasPhone?: boolean;
 }
 
 export interface EnterpriseAuthStatus {
@@ -126,26 +127,30 @@ export async function fetchEnterpriseAuthStatus(apiBaseUrl: string, slug: string
   } as EnterpriseAuthStatus;
 }
 
-export async function loginEnterpriseSite(
+async function postEnterpriseAuth(
   apiBaseUrl: string,
   slug: string,
-  username: string,
-  password: string,
+  action: 'login' | 'send-code' | 'sms-login' | 'reset-password',
+  body: Record<string, string>,
+  fallback: string,
 ) {
   const response = await fetch(
-    `${apiBaseUrl.replace(/\/$/, "")}/api/web/assessment-enterprises/${encodeURIComponent(slug)}/auth/login`,
+    `${apiBaseUrl.replace(/\/$/, "")}/api/web/assessment-enterprises/${encodeURIComponent(slug)}/auth/${action}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify(body),
     },
   );
   const raw = await response.json().catch(() => ({}));
   const envelope = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   if (!response.ok) {
-    throw new Error(loginFailureText(envelope.msg || envelope.detail || envelope.message, response.status));
+    throw new Error(loginFailureText(envelope.msg || envelope.detail || envelope.message, response.status, fallback));
   }
-  const payload = unwrap(raw);
+  return unwrap(raw);
+}
+
+function storeEnterpriseLogin(slug: string, payload: Record<string, unknown>) {
   const token = String(payload.token || "");
   if (!token) throw new Error("登录失败，请稍后重试");
   writeEnterpriseToken(slug, token);
@@ -155,6 +160,32 @@ export async function loginEnterpriseSite(
       : null;
   if (profile?.id) writeEnterpriseAccountId(slug, profile.id);
   return { token, profile };
+}
+
+export async function loginEnterpriseSite(apiBaseUrl: string, slug: string, username: string, password: string) {
+  const payload = await postEnterpriseAuth(apiBaseUrl, slug, 'login', { username, password }, '请输入账号和密码');
+  return storeEnterpriseLogin(slug, payload);
+}
+
+export async function loginEnterpriseSiteBySms(apiBaseUrl: string, slug: string, phone: string, code: string) {
+  const payload = await postEnterpriseAuth(apiBaseUrl, slug, 'sms-login', { phone, code }, '请检查手机号和验证码');
+  return storeEnterpriseLogin(slug, payload);
+}
+
+export async function sendEnterpriseSmsCode(
+  apiBaseUrl: string, slug: string, phone: string, purpose: 'login' | 'reset_password',
+) {
+  const payload = await postEnterpriseAuth(apiBaseUrl, slug, 'send-code', { phone, purpose }, '验证码发送失败，请重试');
+  return {
+    resendIn: Number(payload.resendIn) || 60,
+    codeLength: Number(payload.codeLength) || 6,
+  };
+}
+
+export async function resetEnterprisePassword(
+  apiBaseUrl: string, slug: string, phone: string, code: string, newPassword: string,
+) {
+  await postEnterpriseAuth(apiBaseUrl, slug, 'reset-password', { phone, code, newPassword }, '请检查手机号、验证码和新密码');
 }
 
 /**
@@ -253,12 +284,11 @@ export function readEnterpriseHandoffFromLocation(): string {
   }
 }
 
-function loginFailureText(detail: unknown, status: number): string {
+function loginFailureText(detail: unknown, status: number, fallback = `登录失败（${status}）`): string {
   if (typeof detail === "string" && detail.trim()) return detail.trim();
   // FastAPI 参数校验失败时 detail 是数组，统一成用户能看懂的提示
-  if (Array.isArray(detail) && detail.length > 0) return "请输入账号和密码";
   if (status >= 500) return "服务暂时不可用，请稍后重试";
-  return `登录失败（${status}）`;
+  return fallback;
 }
 
 /** 网络断开等 fetch 本身失败时给出可读提示，其余沿用后端返回的原因。 */
