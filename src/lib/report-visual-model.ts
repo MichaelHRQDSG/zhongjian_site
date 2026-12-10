@@ -24,11 +24,13 @@ export interface VisualAssessmentInput {
     id: string;
     title: string;
     intro?: string;
+    hidden?: boolean;
     scoreRanges?: ReadonlyArray<VisualRangeInput>;
   }>;
   totalScore?: {
     title?: string;
     intro?: string;
+    calculationMode?: string;
     scoreRanges?: ReadonlyArray<VisualRangeInput>;
   };
   matchResults?: ReadonlyArray<{
@@ -40,15 +42,17 @@ export interface VisualAssessmentInput {
   sourceReports?: ReadonlyArray<{
     sourceId: string;
     sourceTitle: string;
-    dimensions?: ReadonlyArray<{ id: string }>;
+    dimensions?: ReadonlyArray<{ id: string; hidden?: boolean }>;
   }>;
 }
 
 interface VisualScoreItemInput {
   id?: string;
   title?: string;
-  score?: number;
+  mode?: string;
+  score?: number | null;
   level?: string;
+  hidden?: boolean;
   description?: string;
   visitorDescription?: string;
   suggestions?: ReadonlyArray<string>;
@@ -100,6 +104,8 @@ export interface VisualScore {
   description: string;
   suggestions: string[];
   children: VisualScore[];
+  /** 条件计分总分没有单一数值分值（按各维度组合判定结果等级）。 */
+  conditional?: boolean;
 }
 
 export interface VisualGroup {
@@ -366,6 +372,35 @@ function buildScore(params: ScoreParams): VisualScore {
     description: params.description?.trim() ?? "",
     suggestions: (params.suggestions ?? []).map((item) => String(item).trim()).filter(Boolean),
     children: [],
+  };
+}
+
+function buildConditionalScore(params: {
+  id: string;
+  title: string;
+  intro?: string;
+  level: string;
+  description?: string;
+  suggestions?: ReadonlyArray<string>;
+}): VisualScore {
+  const level = params.level && params.level !== "未知" ? params.level : "";
+  return {
+    id: params.id,
+    title: params.title,
+    label: params.title,
+    intro: params.intro?.trim() ?? "",
+    score: 0,
+    min: 0,
+    max: 0,
+    ratio: 0,
+    level,
+    tone: toneFromLevel(level) ?? "neutral",
+    bands: [],
+    markers: [],
+    description: params.description?.trim() ?? "",
+    suggestions: (params.suggestions ?? []).map((item) => String(item).trim()).filter(Boolean),
+    children: [],
+    conditional: true,
   };
 }
 
@@ -642,6 +677,13 @@ export function buildReportVisualModel(
 
   const presetMeta = presetDimensions(preset, assessment);
   const definitions = new Map((assessment.dimensions ?? []).map((item) => [item.id, item]));
+  const sourceHiddenIds = new Set(
+    (assessment.sourceReports ?? []).flatMap((report) =>
+      (report.dimensions ?? [])
+        .filter((item) => item?.hidden === true && typeof item.id === "string")
+        .map((item) => item.id),
+    ),
+  );
   const scores: VisualScore[] = [];
   for (const [index, raw] of result.dimensions.entries()) {
     if (!raw || typeof raw !== "object") {
@@ -649,6 +691,9 @@ export function buildReportVisualModel(
     }
     const id = String(raw.id || `dimension-${index + 1}`);
     const definition = definitions.get(id);
+    if (raw.hidden === true || definition?.hidden === true || sourceHiddenIds.has(id)) {
+      continue;
+    }
     const meta = presetMeta?.[id];
     const bands = meta ? meta.bands ?? [] : bandsFromRanges(definition?.scoreRanges);
     scores.push(
@@ -671,16 +716,30 @@ export function buildReportVisualModel(
 
   let hero: VisualScore | null = null;
   if (result.total && typeof result.total === "object") {
-    hero = buildScore({
-      id: "total",
-      title: String(result.total.title || assessment.totalScore?.title || "总分"),
-      intro: assessment.totalScore?.intro,
-      score: finite(result.total.score) ?? 0,
-      level: String(result.total.level || ""),
-      description: itemDescription(result.total),
-      suggestions: result.total.suggestions,
-      bands: bandsFromRanges(assessment.totalScore?.scoreRanges),
-    });
+    const isConditional =
+      result.total.mode === "conditional" ||
+      assessment.totalScore?.calculationMode === "conditional" ||
+      result.total.score === null ||
+      (result.total.score === undefined && finite(result.total.score) === null);
+    hero = isConditional
+      ? buildConditionalScore({
+          id: "total",
+          title: String(result.total.title || assessment.totalScore?.title || "总分"),
+          intro: assessment.totalScore?.intro,
+          level: String(result.total.level || ""),
+          description: itemDescription(result.total),
+          suggestions: result.total.suggestions,
+        })
+      : buildScore({
+          id: "total",
+          title: String(result.total.title || assessment.totalScore?.title || "总分"),
+          intro: assessment.totalScore?.intro,
+          score: finite(result.total.score) ?? 0,
+          level: String(result.total.level || ""),
+          description: itemDescription(result.total),
+          suggestions: result.total.suggestions,
+          bands: bandsFromRanges(assessment.totalScore?.scoreRanges),
+        });
   }
   const presetHeroId = PRESET_HERO_IDS[preset];
   let remaining = scores;
@@ -734,7 +793,7 @@ export function buildReportVisualModel(
 
   const radarCandidates = topLevel.filter((item) => !item.id.endsWith("-total"));
   let overview: ReportVisualModel["overview"] = "none";
-  if (preset === "cbcl") {
+  if (preset === "cbcl" && topLevel.length > 0) {
     overview = "bars";
   } else if (preset === "pbi") {
     overview = "none";

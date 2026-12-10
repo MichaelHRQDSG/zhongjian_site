@@ -251,6 +251,14 @@ class ReportCanvas {
     titleLines.forEach((line, index) => ctx.fillText(line, x, this.y + 2 + index * 18));
     this.y += Math.max(badgeH, titleLines.length * 18) + 6;
 
+    if (item.conditional) {
+      ctx.font = `400 11px ${SANS}`;
+      ctx.fillStyle = COLORS.muted;
+      ctx.fillText(`判定结果：${level}`, x, this.y);
+      this.y += 20;
+      return;
+    }
+
     ctx.font = `400 11px ${SANS}`;
     ctx.fillStyle = COLORS.muted;
     ctx.fillText(`得分 ${formatVisualScore(item.score)}  ·  分值范围 ${formatVisualScore(item.min)}–${formatVisualScore(item.max)}`, x, this.y);
