@@ -7,6 +7,8 @@ import { SiteBeian } from '@/components/shared/SiteBeian';
 import { submitEnterpriseOnboardingReports } from '@/lib/enterprise-assessments';
 // 访客标识按账号隔离（`onb-visitor-{slug}-a-{accountId}`），与知识库学习回传共用
 import {
+  attachEnterpriseHandoffToUrl,
+  createEnterpriseHandoff,
   fetchEnterpriseAuthStatus,
   readEnterpriseAccountId,
   writeEnterpriseAccountId,
@@ -1080,6 +1082,15 @@ const OnboardingAssessment = ({
     }
     if (isRestrictedInAppBrowser()) {
       setDownloadState({ busy: false, error: false, message: '' });
+      // 把一次性交接票据挂进当前 URL，系统浏览器打开后可免密恢复登录态
+      if (slug) {
+        try {
+          const handoff = await createEnterpriseHandoff(apiBaseUrl, slug);
+          attachEnterpriseHandoffToUrl(handoff);
+        } catch {
+          // 签发失败仍展示引导层；用户可能需在系统浏览器中重新登录
+        }
+      }
       setOpenInBrowserGuideOpen(true);
       return;
     }
@@ -1110,7 +1121,7 @@ const OnboardingAssessment = ({
         message: error instanceof Error && error.message ? `报告生成失败：${error.message}` : '报告生成失败，请稍后重试',
       });
     }
-  }, [activeScale, activeScales, allDone, companyName, downloadState.busy, resultsByScale, siteName]);
+  }, [activeScale, activeScales, allDone, apiBaseUrl, companyName, downloadState.busy, resultsByScale, siteName, slug]);
 
   const showStepper = step === 'basic' || step === 'select' || step === 'scale' || step === 'scaleResult';
 

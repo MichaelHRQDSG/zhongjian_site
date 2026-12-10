@@ -2,6 +2,9 @@ const TOKEN_PREFIX = "eap_ent_token_";
 const COOKIE_PREFIX = "eap_ent_";
 const ACCOUNT_PREFIX = "eap_ent_account_";
 
+/** 「在浏览器打开」跨容器交接：短时一次性票据查询参数 */
+export const ENTERPRISE_HANDOFF_QUERY_KEY = "eap_handoff";
+
 export interface EnterpriseSiteProfile {
   /** 企业站点人员表主键，用于测评进度按账号隔离 */
   id?: number;
@@ -152,6 +155,102 @@ export async function loginEnterpriseSite(
       : null;
   if (profile?.id) writeEnterpriseAccountId(slug, profile.id);
   return { token, profile };
+}
+
+/**
+ * handoff 由本仓库 Next Route Handler 提供，必须同源调用，
+ * 不能走 ASSESSMENT_API_BASE_URL（否则会打到 FastAPI 并 404）。
+ */
+function enterpriseHandoffUrl(slug: string, suffix: "" | "/redeem" = ""): string {
+  return `/api/web/assessment-enterprises/${encodeURIComponent(normalizeAuthSlug(slug))}/auth/handoff${suffix}`;
+}
+
+/**
+ * 在受限内置浏览器中签发一次性交接票据，写入当前 URL 后供「在浏览器打开」携带。
+ * 走同源 Next 路由（不转发到 FastAPI）。
+ */
+export async function createEnterpriseHandoff(_apiBaseUrl: string, slug: string): Promise<string> {
+  const normalized = normalizeAuthSlug(slug);
+  const token = readEnterpriseToken(normalized);
+  if (!normalized || !token) throw new Error("未登录，无法生成交接链接");
+
+  const response = await fetch(enterpriseHandoffUrl(normalized), {
+    method: "POST",
+    cache: "no-store",
+    headers: authHeaders(normalized, { "Content-Type": "application/json" }),
+  });
+  const raw = await response.json().catch(() => ({}));
+  const envelope = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (!response.ok) {
+    throw new Error(
+      loginFailureText(envelope.msg || envelope.detail || envelope.message, response.status) ||
+        "交接票据签发失败",
+    );
+  }
+  const payload = unwrap(raw);
+  const handoff = String(payload.handoff || "").trim();
+  if (!handoff) throw new Error("交接票据签发失败");
+  return handoff;
+}
+
+/** 系统浏览器打开后兑换票据并写入本地登录态。 */
+export async function redeemEnterpriseHandoff(
+  _apiBaseUrl: string,
+  slug: string,
+  handoff: string,
+): Promise<string> {
+  const normalized = normalizeAuthSlug(slug);
+  const code = String(handoff || "").trim();
+  if (!normalized || !code) throw new Error("交接票据无效");
+
+  const response = await fetch(enterpriseHandoffUrl(normalized, "/redeem"), {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ handoff: code }),
+  });
+  const raw = await response.json().catch(() => ({}));
+  const envelope = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (!response.ok) {
+    throw new Error(
+      loginFailureText(envelope.msg || envelope.detail || envelope.message, response.status) ||
+        "交接票据兑换失败",
+    );
+  }
+  const payload = unwrap(raw);
+  const token = String(payload.token || "").trim();
+  if (!token) throw new Error("交接票据兑换失败");
+  writeEnterpriseToken(normalized, token);
+  return token;
+}
+
+/** 把一次性票据挂到当前地址（replaceState，不刷新），供微信等「在浏览器打开」带走。 */
+export function attachEnterpriseHandoffToUrl(handoff: string) {
+  if (!canUseWindow()) return;
+  const code = String(handoff || "").trim();
+  if (!code) return;
+  const url = new URL(window.location.href);
+  url.searchParams.set(ENTERPRISE_HANDOFF_QUERY_KEY, code);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+/** 兑票后从地址栏去掉 handoff，避免刷新重复兑换或泄露到分享。 */
+export function stripEnterpriseHandoffFromUrl() {
+  if (!canUseWindow()) return;
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has(ENTERPRISE_HANDOFF_QUERY_KEY)) return;
+  url.searchParams.delete(ENTERPRISE_HANDOFF_QUERY_KEY);
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  window.history.replaceState(window.history.state, "", next);
+}
+
+export function readEnterpriseHandoffFromLocation(): string {
+  if (!canUseWindow()) return "";
+  try {
+    return new URL(window.location.href).searchParams.get(ENTERPRISE_HANDOFF_QUERY_KEY) || "";
+  } catch {
+    return "";
+  }
 }
 
 function loginFailureText(detail: unknown, status: number): string {

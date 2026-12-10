@@ -12,13 +12,17 @@ import {
 } from '@/components/auth/EnterpriseLogin';
 import { EnterpriseProfileDialog } from '@/components/auth/EnterpriseProfileDialog';
 import {
+  ENTERPRISE_HANDOFF_QUERY_KEY,
   clearEnterpriseToken,
   describeEnterpriseTarget,
   fetchEnterpriseAuthStatus,
   isEnterpriseAdminPath,
   isEnterpriseHomePath,
   protectedNavigationTarget,
+  readEnterpriseHandoffFromLocation,
   readEnterpriseToken,
+  redeemEnterpriseHandoff,
+  stripEnterpriseHandoffFromUrl,
   type EnterpriseAuthStatus,
   type EnterpriseSiteProfile,
 } from '@/lib/enterprise-auth';
@@ -70,21 +74,38 @@ export function EnterpriseAuthGate({
   const [loginTarget, setLoginTarget] = useState<string | null | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
 
+  const handoffFromQuery = searchParams.get(ENTERPRISE_HANDOFF_QUERY_KEY) || '';
+
   useEffect(() => {
     if (!slug) return undefined;
     let cancelled = false;
-    const token = readEnterpriseToken(slug);
-    fetchEnterpriseAuthStatus(apiBaseUrl, slug)
-      .then((status) => {
-        if (!cancelled) setAuth({ slug, status, token });
-      })
-      .catch(() => {
-        if (!cancelled) setAuth({ slug, status: UNREACHABLE_STATUS, token });
-      });
+
+    (async () => {
+      // 系统浏览器经「在浏览器打开」带入的一次性交接票据：先兑票再拉登录态
+      const handoff = handoffFromQuery || readEnterpriseHandoffFromLocation();
+      if (handoff) {
+        try {
+          await redeemEnterpriseHandoff(apiBaseUrl, slug, handoff);
+        } catch {
+          // 票据失效时仍继续走原登录流程
+        } finally {
+          if (!cancelled) stripEnterpriseHandoffFromUrl();
+        }
+      }
+
+      const token = readEnterpriseToken(slug);
+      try {
+        const status = await fetchEnterpriseAuthStatus(apiBaseUrl, slug);
+        if (!cancelled) setAuth({ slug, status, token: readEnterpriseToken(slug) || token });
+      } catch {
+        if (!cancelled) setAuth({ slug, status: UNREACHABLE_STATUS, token: readEnterpriseToken(slug) || token });
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, slug]);
+  }, [apiBaseUrl, handoffFromQuery, slug]);
 
   const status = auth && auth.slug === slug ? auth.status : null;
   const needsLogin = Boolean(status?.loginRequired && !status.authenticated);
