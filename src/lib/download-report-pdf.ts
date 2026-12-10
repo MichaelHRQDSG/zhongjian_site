@@ -540,8 +540,46 @@ export async function buildOnboardingReportPdf(options: ReportPdfOptions): Promi
   return new Blob([bytes.buffer as ArrayBuffer], { type: "application/pdf" });
 }
 
+/** 已知会拦截或无法可靠触发文件下载的内置浏览器 */
+export type RestrictedInAppBrowserKind = "wechat" | "wxwork" | "dingtalk" | "feishu";
+
 export function isWeChatBrowser() {
   return typeof navigator !== "undefined" && /MicroMessenger/i.test(navigator.userAgent || "");
+}
+
+/**
+ * 检测当前是否在受限内置浏览器中。
+ * 企业微信 UA 常同时含 wxwork 与 MicroMessenger，优先判为 wxwork。
+ */
+export function detectRestrictedInAppBrowser(): RestrictedInAppBrowserKind | null {
+  if (typeof navigator === "undefined") return null;
+  const ua = navigator.userAgent || "";
+  if (/wxwork/i.test(ua)) return "wxwork";
+  if (/MicroMessenger/i.test(ua)) return "wechat";
+  if (/DingTalk/i.test(ua)) return "dingtalk";
+  if (/Lark|Feishu/i.test(ua)) return "feishu";
+  return null;
+}
+
+export function isRestrictedInAppBrowser() {
+  return detectRestrictedInAppBrowser() !== null;
+}
+
+/** 引导层文案：按 App 微调菜单说法，箭头统一指向视口右上 */
+export function getOpenInBrowserGuideLines(
+  kind: RestrictedInAppBrowserKind | null = detectRestrictedInAppBrowser(),
+): string[] {
+  switch (kind) {
+    case "dingtalk":
+      return ["请点击右上角菜单", "选择「浏览器打开」", "再下载报告"];
+    case "feishu":
+      return ["请点击右上角 ···", "选择「在浏览器打开」", "再下载报告"];
+    case "wxwork":
+      return ["请点击右上角 ···", "选择「在浏览器打开」", "再下载报告"];
+    case "wechat":
+    default:
+      return ["请点击右上角 ···", "选择「在浏览器打开」", "再下载报告"];
+  }
 }
 
 export function saveBlobAsFile(blob: Blob, filename: string) {
