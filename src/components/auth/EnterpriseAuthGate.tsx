@@ -32,6 +32,7 @@ import {
   normalizeEnterpriseSlug,
 } from '@/lib/enterprise-context';
 import { clearEnterpriseOnboardingLocal } from '@/lib/enterprise-onboarding-progress';
+import { isEnterpriseReportDownloadPath } from '@/lib/enterprise-report-download';
 
 /** 状态接口不可用时与原逻辑一致：放行页面，真正的数据仍由后端按登录态控制。 */
 const UNREACHABLE_STATUS: EnterpriseAuthStatus = {
@@ -68,6 +69,8 @@ export function EnterpriseAuthGate({
   const slug = pathSlug || normalizeEnterpriseSlug(searchParams.get(ENTERPRISE_QUERY_KEY));
   const isHome = Boolean(pathSlug) && isEnterpriseHomePath(pathname, pathSlug);
   const isAdminRoute = Boolean(pathSlug) && isEnterpriseAdminPath(pathname, pathSlug);
+  // 报告下载页凭一次性票据鉴权，不走站点登录
+  const isReportDownload = Boolean(pathSlug) && isEnterpriseReportDownloadPath(pathname, pathSlug);
 
   const [auth, setAuth] = useState<LoadedAuth | null>(null);
   // undefined = 未打开；null = 从顶部“登录”按钮打开（无目标页）；字符串 = 登录后要前往的地址
@@ -77,7 +80,7 @@ export function EnterpriseAuthGate({
   const handoffFromQuery = searchParams.get(ENTERPRISE_HANDOFF_QUERY_KEY) || '';
 
   useEffect(() => {
-    if (!slug) return undefined;
+    if (!slug || isReportDownload) return undefined;
     let cancelled = false;
 
     (async () => {
@@ -105,7 +108,7 @@ export function EnterpriseAuthGate({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, handoffFromQuery, slug]);
+  }, [apiBaseUrl, handoffFromQuery, isReportDownload, slug]);
 
   const status = auth && auth.slug === slug ? auth.status : null;
   const needsLogin = Boolean(status?.loginRequired && !status.authenticated);
@@ -142,7 +145,7 @@ export function EnterpriseAuthGate({
 
   // 浏览器“后退”从往返缓存恢复页面时，弹窗可能还开着；若期间登录 / 退出过就整页刷新
   useEffect(() => {
-    if (!slug) return undefined;
+    if (!slug || isReportDownload) return undefined;
     const onPageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       setLoginTarget(undefined);
@@ -150,11 +153,11 @@ export function EnterpriseAuthGate({
     };
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
-  }, [loadedToken, slug]);
+  }, [isReportDownload, loadedToken, slug]);
 
   const closeLogin = useCallback(() => setLoginTarget(undefined), []);
 
-  if (!slug) return <>{children}</>;
+  if (!slug || isReportDownload) return <>{children}</>;
 
   const brand = brandFromStatus(status);
   const homeHref = `/${slug}`;

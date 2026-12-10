@@ -45,6 +45,7 @@ import {
   getOpenInBrowserGuideLines,
   isRestrictedInAppBrowser,
 } from '@/lib/download-report-pdf';
+import { createReportDownloadUrl } from '@/lib/enterprise-report-download';
 import { bandForScore, buildReportVisualModel, formatVisualScore } from '@/lib/report-visual-model';
 import {
   describeDynamicAnswerIssue,
@@ -1082,6 +1083,20 @@ const OnboardingAssessment = ({
     }
     if (isRestrictedInAppBrowser()) {
       setDownloadState({ busy: false, error: false, message: '' });
+      // 已登录且每份结果都有报告编号：转到一次性报告下载页，系统浏览器打开后直接下载、无需登录
+      const publicIds = scalesForPdf.map((scale) => resultsByScale[scale.id]?.publicId).filter(Boolean);
+      if (slug && publicIds.length === scalesForPdf.length) {
+        setDownloadState({ busy: true, error: false, message: '' });
+        try {
+          const downloadUrl = await createReportDownloadUrl(apiBaseUrl, slug, publicIds);
+          setDownloadState({ busy: false, error: false, message: '' });
+          window.location.assign(downloadUrl);
+          return;
+        } catch {
+          // 签发失败（未启用人员登录、未登录等）时沿用原来的「在浏览器打开」引导
+          setDownloadState({ busy: false, error: false, message: '' });
+        }
+      }
       // 把一次性交接票据挂进当前 URL，系统浏览器打开后可免密恢复登录态
       if (slug) {
         try {

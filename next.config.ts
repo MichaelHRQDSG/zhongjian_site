@@ -26,6 +26,19 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   distDir,
+  async headers() {
+    // 报告下载页地址带一次性票据：禁止缓存、禁止经 Referer 外泄、禁止收录
+    return [
+      {
+        source: '/:slug/report-download',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      },
+    ];
+  },
   async rewrites() {
     const apiOrigin = resolveRewriteApiOrigin();
     if (!apiOrigin) return [];
