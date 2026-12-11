@@ -403,13 +403,14 @@ export function toOnboardingScales(payload: EnterpriseAssessmentPayload) {
       id: assessment.id,
       version: Number(assessment.version) > 0 ? Number(assessment.version) : 1,
       name: assessment.title || assessment.id,
-      subtitle: assessment.subtitle || assessment.description || "企业专属量表",
+      // 副标题、报告引导文案为非必填，未填写时来访端不展示，也不拿其他字段顶替
+      subtitle: assessment.subtitle || "",
       dur: `${assessment.duration || 0} 分钟`,
       total: questions.length,
       demoTotal: questions.length,
       scale: "dynamic" as const,
       question: assessment.instructions || "请根据你的实际情况完成以下题目",
-      reportIntro: assessment.reportIntro || assessment.features || assessment.description || "",
+      reportIntro: assessment.reportIntro || "",
       disclaimer: assessment.disclaimer || "",
       // 有人口学题的量表答题前先填基本信息；没有的保持原来的作答流程
       demographics: normalizeDemographicQuestions(assessment.demographicQuestions),
