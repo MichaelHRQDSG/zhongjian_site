@@ -55,7 +55,11 @@ const DesignV1 = ({
 }) => {
   const [heroSlide, setHeroSlide] = React.useState(0);
   const [heroDragX, setHeroDragX] = React.useState(0);
-  const heroTouchRef = React.useRef<{ x: number; y: number; locked: boolean } | null>(null);
+  const [heroDragging, setHeroDragging] = React.useState(false);
+  const heroBoxRef = React.useRef<HTMLDivElement | null>(null);
+  const heroDragRef = React.useRef<{
+    id: number; x: number; y: number; t: number; locked: boolean; dx: number;
+  } | null>(null);
   const primary = tweaks?.primary || '#1E4C9A';
   const primaryDark = tweaks?.primaryDark || '#0F2E5F';
   const accent = tweaks?.accent || '#C8161D';
@@ -112,38 +116,49 @@ const DesignV1 = ({
     }));
 
   React.useEffect(() => {
-    if (heroScenes.length <= 1) return undefined;
-    // 以 heroSlide 为依赖：用户手动滑动/点击后，自动轮播计时会重新开始
-    const t = setTimeout(() => setHeroSlide((s) => (s + 1) % heroScenes.length), 4500);
+    // 拖动中暂停；松手或手动切换后重新计时
+    if (heroScenes.length <= 1 || heroDragging) return undefined;
+    const t = setTimeout(() => setHeroSlide((s) => (s + 1) % heroScenes.length), 5000);
     return () => clearTimeout(t);
-  }, [heroScenes.length, heroSlide]);
+  }, [heroScenes.length, heroSlide, heroDragging]);
 
-  const goHeroSlide = React.useCallback((delta: number) => {
-    const total = heroScenes.length;
-    if (total <= 1) return;
-    setHeroSlide((s) => (s + delta + total) % total);
-  }, [heroScenes.length]);
-
-  const onHeroTouchStart = (e: React.TouchEvent) => {
-    if (heroScenes.length <= 1) return;
-    const t = e.touches[0];
-    heroTouchRef.current = { x: t.clientX, y: t.clientY, locked: false };
+  const heroCount = heroScenes.length;
+  const onHeroPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (heroCount <= 1) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    heroDragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), locked: false, dx: 0 };
   };
-  const onHeroTouchMove = (e: React.TouchEvent) => {
-    const start = heroTouchRef.current;
-    if (!start) return;
-    const t = e.touches[0];
-    const dx = t.clientX - start.x;
-    const dy = t.clientY - start.y;
-    if (!start.locked && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) start.locked = true;
-    if (start.locked) setHeroDragX(Math.max(-140, Math.min(140, dx)));
+  const onHeroPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = heroDragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    let dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.locked) {
+      // 横向位移明显大于纵向时才进入“滑动”，不影响页面上下滚动
+      if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+      d.locked = true;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+      setHeroDragging(true);
+    }
+    // 首张向右拉 / 末张向左拉：加阻尼，给出“到头了”的手感
+    if ((heroSlide === 0 && dx > 0) || (heroSlide === heroCount - 1 && dx < 0)) dx *= 0.35;
+    d.dx = dx;
+    setHeroDragX(dx);
   };
-  const onHeroTouchEnd = () => {
-    const start = heroTouchRef.current;
-    heroTouchRef.current = null;
-    const dx = heroDragX;
+  const finishHeroDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = heroDragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    heroDragRef.current = null;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+    setHeroDragging(false);
     setHeroDragX(0);
-    if (start?.locked && Math.abs(dx) >= 44) goHeroSlide(dx < 0 ? 1 : -1);
+    if (!d.locked) return;
+    const width = heroBoxRef.current?.clientWidth || 320;
+    const elapsed = Math.max(1, Date.now() - d.t);
+    const velocity = Math.abs(d.dx) / elapsed; // px/ms
+    const passed = Math.abs(d.dx) > width * 0.2 || (velocity > 0.45 && Math.abs(d.dx) > 24);
+    if (!passed) return;
+    setHeroSlide((s) => Math.max(0, Math.min(heroCount - 1, s + (d.dx < 0 ? 1 : -1))));
   };
 
   React.useEffect(() => {
@@ -308,38 +323,46 @@ const DesignV1 = ({
           {/* 右：轮播 */}
           <div style={{ position: 'relative' }}>
             <div
+              ref={heroBoxRef}
               className="gxa-hero-carousel"
-              onTouchStart={onHeroTouchStart}
-              onTouchMove={onHeroTouchMove}
-              onTouchEnd={onHeroTouchEnd}
-              onTouchCancel={onHeroTouchEnd}
-              style={{ position: 'relative', aspectRatio: '4/5', borderRadius: 8, overflow: 'hidden', boxShadow: '0 30px 60px -20px rgba(15,46,95,.25)' }}
+              onPointerDown={onHeroPointerDown}
+              onPointerMove={onHeroPointerMove}
+              onPointerUp={finishHeroDrag}
+              onPointerCancel={finishHeroDrag}
+              style={{ position: 'relative', aspectRatio: '4/5', borderRadius: 8, overflow: 'hidden', boxShadow: '0 30px 60px -20px rgba(15,46,95,.25)', cursor: heroCount > 1 ? (heroDragging ? 'grabbing' : 'grab') : 'default' }}
             >
-              {heroScenes.map((scene, i) => (
-                <div key={i} style={{
-                  position: 'absolute', inset: 0,
-                  opacity: heroSlide === i ? (heroDragX ? 1 - Math.min(Math.abs(heroDragX) / 280, 0.5) : 1) : 0,
-                  transform: heroSlide === i && heroDragX ? `translateX(${heroDragX}px)` : 'none',
-                  transition: heroDragX ? 'none' : 'opacity 1.2s ease, transform .3s ease',
-                }}>
-                  <img
-                    src={scene.img}
-                    alt={scene.title}
-                    draggable={false}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                  />
-                  {/* 底部说明卡 */}
-                  <div style={{
-                    position: 'absolute', bottom: 24, left: 24, right: 24,
-                    background: 'rgba(255,255,255,.96)', backdropFilter: 'blur(20px)',
-                    padding: '18px 22px', borderRadius: 6,
-                    borderLeft: `3px solid ${primary}`,
-                  }}>
-                    <div style={{ fontSize: 13, color: primary, fontWeight: 600, letterSpacing: 1 }}>{scene.title}</div>
-                    <div style={{ fontSize: 14, color: '#4A5A78', marginTop: 4 }}>{scene.desc}</div>
+              {/* 横向滑轨：手指拖动时跟手，松手后吸附到最近一张 */}
+              <div
+                style={{
+                  display: 'flex',
+                  height: '100%',
+                  width: '100%',
+                  transform: `translate3d(calc(${-heroSlide * 100}% + ${heroDragX}px), 0, 0)`,
+                  transition: heroDragging ? 'none' : 'transform .45s cubic-bezier(.22,.8,.3,1)',
+                  willChange: 'transform',
+                }}
+              >
+                {heroScenes.map((scene, i) => (
+                  <div key={i} style={{ position: 'relative', flex: '0 0 100%', width: '100%', height: '100%' }}>
+                    <img
+                      src={scene.img}
+                      alt={scene.title}
+                      draggable={false}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
+                    />
+                    {/* 底部说明卡 */}
+                    <div style={{
+                      position: 'absolute', bottom: 24, left: 24, right: 24,
+                      background: 'rgba(255,255,255,.96)', backdropFilter: 'blur(20px)',
+                      padding: '18px 22px', borderRadius: 6,
+                      borderLeft: `3px solid ${primary}`,
+                    }}>
+                      <div style={{ fontSize: 13, color: primary, fontWeight: 600, letterSpacing: 1 }}>{scene.title}</div>
+                      <div style={{ fontSize: 14, color: '#4A5A78', marginTop: 4 }}>{scene.desc}</div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
 
             {/* 指示器 */}
