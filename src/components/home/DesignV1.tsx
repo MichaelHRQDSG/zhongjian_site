@@ -54,6 +54,8 @@ const DesignV1 = ({
   contentLocked?: boolean;
 }) => {
   const [heroSlide, setHeroSlide] = React.useState(0);
+  const [heroDragX, setHeroDragX] = React.useState(0);
+  const heroTouchRef = React.useRef<{ x: number; y: number; locked: boolean } | null>(null);
   const primary = tweaks?.primary || '#1E4C9A';
   const primaryDark = tweaks?.primaryDark || '#0F2E5F';
   const accent = tweaks?.accent || '#C8161D';
@@ -111,9 +113,38 @@ const DesignV1 = ({
 
   React.useEffect(() => {
     if (heroScenes.length <= 1) return undefined;
-    const t = setInterval(() => setHeroSlide((s) => (s + 1) % heroScenes.length), 4500);
-    return () => clearInterval(t);
+    // 以 heroSlide 为依赖：用户手动滑动/点击后，自动轮播计时会重新开始
+    const t = setTimeout(() => setHeroSlide((s) => (s + 1) % heroScenes.length), 4500);
+    return () => clearTimeout(t);
+  }, [heroScenes.length, heroSlide]);
+
+  const goHeroSlide = React.useCallback((delta: number) => {
+    const total = heroScenes.length;
+    if (total <= 1) return;
+    setHeroSlide((s) => (s + delta + total) % total);
   }, [heroScenes.length]);
+
+  const onHeroTouchStart = (e: React.TouchEvent) => {
+    if (heroScenes.length <= 1) return;
+    const t = e.touches[0];
+    heroTouchRef.current = { x: t.clientX, y: t.clientY, locked: false };
+  };
+  const onHeroTouchMove = (e: React.TouchEvent) => {
+    const start = heroTouchRef.current;
+    if (!start) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!start.locked && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) start.locked = true;
+    if (start.locked) setHeroDragX(Math.max(-140, Math.min(140, dx)));
+  };
+  const onHeroTouchEnd = () => {
+    const start = heroTouchRef.current;
+    heroTouchRef.current = null;
+    const dx = heroDragX;
+    setHeroDragX(0);
+    if (start?.locked && Math.abs(dx) >= 44) goHeroSlide(dx < 0 ? 1 : -1);
+  };
 
   React.useEffect(() => {
     try {
@@ -276,16 +307,25 @@ const DesignV1 = ({
 
           {/* 右：轮播 */}
           <div style={{ position: 'relative' }}>
-            <div style={{ position: 'relative', aspectRatio: '4/5', borderRadius: 8, overflow: 'hidden', boxShadow: '0 30px 60px -20px rgba(15,46,95,.25)' }}>
+            <div
+              className="gxa-hero-carousel"
+              onTouchStart={onHeroTouchStart}
+              onTouchMove={onHeroTouchMove}
+              onTouchEnd={onHeroTouchEnd}
+              onTouchCancel={onHeroTouchEnd}
+              style={{ position: 'relative', aspectRatio: '4/5', borderRadius: 8, overflow: 'hidden', boxShadow: '0 30px 60px -20px rgba(15,46,95,.25)' }}
+            >
               {heroScenes.map((scene, i) => (
                 <div key={i} style={{
                   position: 'absolute', inset: 0,
-                  opacity: heroSlide === i ? 1 : 0,
-                  transition: 'opacity 1.2s ease',
+                  opacity: heroSlide === i ? (heroDragX ? 1 - Math.min(Math.abs(heroDragX) / 280, 0.5) : 1) : 0,
+                  transform: heroSlide === i && heroDragX ? `translateX(${heroDragX}px)` : 'none',
+                  transition: heroDragX ? 'none' : 'opacity 1.2s ease, transform .3s ease',
                 }}>
                   <img
                     src={scene.img}
                     alt={scene.title}
+                    draggable={false}
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
                   {/* 底部说明卡 */}
@@ -305,7 +345,7 @@ const DesignV1 = ({
             {/* 指示器 */}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 24 }}>
               {heroScenes.map((_, i) => (
-                <button key={i} onClick={() => setHeroSlide(i)} style={{
+                <button key={i} onClick={() => setHeroSlide(i)} aria-label={`切换到第 ${i + 1} 张`} style={{
                   width: heroSlide === i ? 32 : 8, height: 8, borderRadius: 4,
                   background: heroSlide === i ? primary : '#D0D6E0',
                   border: 'none', cursor: 'pointer', transition: 'all .4s',
@@ -542,6 +582,11 @@ const DesignV1 = ({
               </a>
             ))}
           </div>
+          {counselorList.length > 1 && (
+            <div className="gxa-swipe-hint" aria-hidden="true" style={{ alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 2, fontSize: 12, color: '#8B96A8' }}>
+              <span>←</span><span>左右滑动查看更多咨询师</span><span>→</span>
+            </div>
+          )}
 
           {/* 预约流程简说 + CTA */}
           <div style={{ marginTop: 56, background: warm, borderRadius: 8, padding: '40px 48px', display: 'grid', gridTemplateColumns: '1fr auto', gap: 40, alignItems: 'center' }} className="gxa-book-cta">

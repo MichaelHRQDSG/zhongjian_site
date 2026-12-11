@@ -373,7 +373,7 @@ class ReportCanvas {
       });
     } else {
       roundRect(ctx, x, this.y, w, barH, 5, COLORS.track);
-      const fillW = item.score > item.min ? Math.max(4, Math.round(w * clamp01(item.ratio))) : 0;
+      const fillW = Math.max(Math.round(w * 0.08), Math.round(w * clamp01(item.ratio)));
       if (fillW > 0) roundRect(ctx, x, this.y, fillW, barH, 5, color);
     }
 
@@ -433,7 +433,7 @@ class ReportCanvas {
       const barH = 8;
       roundRect(ctx, MARGIN, this.y, CONTENT_W, barH, 4, COLORS.track);
       const fillW = knownBounds
-        ? (item.score > item.min ? Math.max(4, Math.round(CONTENT_W * clamp01(item.ratio))) : 0)
+        ? Math.max(Math.round(CONTENT_W * 0.08), Math.round(CONTENT_W * clamp01(item.ratio)))
         : Math.round(CONTENT_W * 0.65);
       if (fillW > 0) {
         roundRect(ctx, MARGIN, this.y, fillW, barH, 4, color);
@@ -493,7 +493,7 @@ class ReportCanvas {
       ctx.stroke();
     }
 
-    const points = items.map((item, i) => pointAt(i, Math.max(0.07, clamp01(item.ratio))));
+    const points = items.map((item, i) => pointAt(i, Math.max(0.14, clamp01(item.ratio))));
     ctx.beginPath();
     points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.closePath();

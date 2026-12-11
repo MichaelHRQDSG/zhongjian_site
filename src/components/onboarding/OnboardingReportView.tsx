@@ -21,6 +21,10 @@ import {
 
 const SERIF = '"Noto Serif SC", "Songti SC", serif';
 
+/** 维度一览条形图 / 心理画像雷达图的最低可视占比：最低分也保留一段色条与可辨识的多边形。 */
+const MIN_VISIBLE_BAR_PCT = 8;
+const MIN_VISIBLE_RADAR_RATIO = 0.14;
+
 export interface ReportScaleDefinition {
   id: string;
   name?: string;
@@ -980,7 +984,7 @@ const InteractiveRadarChart: React.FC<{
       const angle = ((-90 + index * (360 / Math.max(count, 1))) * Math.PI) / 180;
       const cos = Math.cos(angle);
       const sin = Math.sin(angle);
-      const ratio = Math.max(0.06, clamp01(item.ratio));
+      const ratio = Math.max(MIN_VISIBLE_RADAR_RATIO, clamp01(item.ratio));
       const vx = cx + ratio * maxR * cos;
       const vy = cy + ratio * maxR * sin;
       const ax = cx + maxR * cos;
@@ -1207,7 +1211,8 @@ const ZjBars: React.FC<{
       const tone = toneStyle(item.tone, primary);
       const span = item.max - item.min || 1;
       const knownBounds = hasExplicitBounds(item, preset);
-      const fillPct = item.score > item.min ? Math.max(clamp01(item.ratio) * 100, 2.5) : 0;
+      // 即使是最低分也保留一段可见色条，避免被误读为没有数据
+      const fillPct = Math.max(clamp01(item.ratio) * 100, MIN_VISIBLE_BAR_PCT);
       const isFocused = focusedId === item.id;
       return (
         <button
