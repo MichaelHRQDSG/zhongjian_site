@@ -777,6 +777,9 @@ function drawScoreSection(
   }
   if (item.intro) doc.text(`说明：${item.intro}`, { size: 11, color: COLORS.muted, indent, gapAfter: 4 });
   if (item.description) doc.text(`解读：${item.description}`, { size: 11.5, color: COLORS.text, indent, gapAfter: 4 });
+  if (item.suggestions.length) {
+    doc.text("建议项：", { size: 11.5, color: COLORS.text, weight: "600", indent, gapAfter: 2 });
+  }
   item.suggestions.forEach((tip, index) => {
     doc.text(`${index + 1}. ${tip}`, { size: 11, color: COLORS.muted, indent: indent + 10, gapAfter: 2 });
   });
@@ -870,6 +873,9 @@ function drawSection(doc: ReportCanvas, section: ReportPdfSection, index: number
     doc.sectionHeading("类型解读");
     doc.text(`你的结果：${model.match.title}`, { size: 14.5, color: COLORS.strong, weight: "700", serif: true, gapAfter: 6 });
     if (model.match.description) doc.text(model.match.description, { size: 12, color: COLORS.text, lineHeight: 20, gapAfter: 8 });
+    if (model.match.suggestions.length) {
+      doc.text("建议项：", { size: 11.5, color: COLORS.text, weight: "600", gapAfter: 2 });
+    }
     model.match.suggestions.forEach((tip, i) => doc.text(`${i + 1}. ${tip}`, { size: 11, color: COLORS.muted, indent: 10, gapAfter: 2 }));
     if (model.match.shareText) doc.text(`「${model.match.shareText}」`, { size: 11, color: COLORS.primary, gapAfter: 8 });
     if (model.match.map) {
