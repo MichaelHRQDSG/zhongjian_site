@@ -1191,7 +1191,7 @@ const OnboardingAssessment = ({
           return {
             // 企业链接定制量表名（scale.name）优先于后端报告原名
             title: scale.name || report.assessmentTitle || '测评量表',
-            subtitle: scale.subtitle || report.assessmentSubtitle || '',
+            subtitle: scale.subtitle || '',
             publicId: report.publicId,
             reportIntro: scale.reportIntro || '',
             completedAt: report.completedAt || report.submittedAt || '',

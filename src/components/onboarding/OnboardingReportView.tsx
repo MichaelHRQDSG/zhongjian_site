@@ -829,7 +829,7 @@ const ZjHeroScorePanel: React.FC<{
           ) : null}
           {item.suggestions.length > 0 ? (
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>行动建议</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>建议项：</div>
               <ZjSuggestionList items={item.suggestions} primary={primary} />
             </div>
           ) : null}
@@ -1732,7 +1732,12 @@ const ZjDimensionCard: React.FC<{
         </p>
       ) : null}
 
-      <ZjSuggestionList items={item.suggestions} primary={primary} />
+      {item.suggestions.length > 0 ? (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0F2E5F' }}>建议项：</div>
+          <ZjSuggestionList items={item.suggestions} primary={primary} />
+        </div>
+      ) : null}
 
       {item.children.length > 0 ? (
         <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px dashed #E6EAF0' }}>
@@ -2022,7 +2027,8 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
 
   // 企业定制量表名（scale.name）优先于后端报告快照里的原始量表名
   const scaleTitle = scale?.name || report?.assessmentTitle || '你的心理测评报告';
-  const scaleSubtitle = scale?.subtitle || report?.assessmentSubtitle || '';
+  // 副标题为非必填：量表已加载时以后台当前配置为准，未填写则不展示
+  const scaleSubtitle = scale ? scale.subtitle || '' : report?.assessmentSubtitle || '';
   const currentQuestionCount = Array.isArray(scale?.items) && scale.items.length > 0
     ? scale.items.length
     : Number(scale?.total) || 0;
@@ -2650,7 +2656,7 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
 
           {match.suggestions.length > 0 ? (
             <div style={{ marginTop: 20, paddingTop: 18, borderTop: '1px solid #EEF1F6' }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>相处与成长建议</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>建议项：</div>
               <ZjSuggestionList items={match.suggestions} primary={primary} />
             </div>
           ) : null}
