@@ -171,6 +171,30 @@ img {
   display: flex;
 }
 
+.gxa-report-dl-label--mobile {
+  display: none;
+}
+
+@media (min-width: 861px) {
+  .gxa-report-profile-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+    align-items: stretch !important;
+  }
+
+  .gxa-report-profile-grid > .gxa-report-panel {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+  }
+
+  .gxa-report-bars-body--capped {
+    max-height: 390px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+}
+
 @media (min-width: 640px) {
   .zj-login-sheet {
     animation-name: zjLoginPop;
@@ -324,16 +348,16 @@ img {
   }
 
   .gxa-report-hero,
-  .gxa-report-grid,
   .gxa-report-tips,
   .gxa-report-match {
     grid-template-columns: 1fr !important;
   }
+}
 
-  .gxa-report-hero {
-    justify-items: center;
-    text-align: center;
-    gap: 28px !important;
+@media (max-width: 860px) {
+  .gxa-report-grid,
+  .gxa-report-profile-grid {
+    grid-template-columns: 1fr !important;
   }
 }
 
@@ -864,21 +888,22 @@ img {
   }
 
   .gxa-report-banner {
-    padding: 28px 20px !important;
-    border-radius: 8px !important;
+    padding: 20px 18px !important;
+    border-radius: 10px !important;
   }
 
   .gxa-report-hero,
   .gxa-report-grid,
+  .gxa-report-profile-grid,
   .gxa-report-tips,
   .gxa-report-match {
     grid-template-columns: 1fr !important;
   }
 
   .gxa-report-hero {
-    justify-items: center;
-    text-align: center;
-    gap: 24px !important;
+    justify-items: stretch;
+    text-align: left;
+    gap: 0 !important;
   }
 
   .gxa-report-hero-copy {
@@ -887,61 +912,43 @@ img {
   }
 
   .gxa-report-kicker {
-    letter-spacing: 0.5px !important;
+    letter-spacing: 0.4px !important;
     font-size: 11px !important;
+    margin-bottom: 10px !important;
   }
 
   .gxa-report-title {
-    font-size: 26px !important;
+    font-size: 22px !important;
     letter-spacing: 0 !important;
     line-height: 1.35 !important;
   }
 
   .gxa-report-sub {
-    font-size: 15px !important;
-    margin-top: 8px !important;
-  }
-
-  .gxa-report-sub-sep {
-    display: none;
+    font-size: 13.5px !important;
+    margin-top: 6px !important;
   }
 
   .gxa-report-no {
-    display: block;
-    margin-top: 6px;
-    font-size: 13px;
-    opacity: 0.9;
+    display: inline;
+    margin-top: 0;
+    font-size: 12px;
+    opacity: 0.92;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
 
   .gxa-report-meta {
-    justify-content: center;
-    flex-direction: column !important;
+    justify-content: flex-start !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
     align-items: center !important;
-    gap: 8px !important;
-    margin-top: 18px !important;
+    gap: 4px 10px !important;
+    margin-top: 12px !important;
+    font-size: 12px !important;
   }
 
   .gxa-report-meta-dot {
-    display: none !important;
-  }
-
-  .gxa-report-score {
-    width: 132px !important;
-    height: 132px !important;
-  }
-
-  .gxa-report-score-num {
-    font-size: 32px !important;
-  }
-
-  .gxa-report-score-num.gxa-report-score-num--ratio {
-    font-size: 24px !important;
-  }
-
-  .gxa-report-score-num.gxa-report-score-num--text {
-    font-size: 16px !important;
+    opacity: 0.55;
   }
 
   .gxa-hero-score-grid {
@@ -1034,18 +1041,68 @@ img {
     box-sizing: border-box;
   }
 
-  .gxa-report-actions {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 10px !important;
-    margin-top: 28px !important;
+  .gxa-report-bottom-pager {
+    padding: 10px 12px !important;
+    gap: 8px !important;
   }
 
-  .gxa-report-actions > button,
-  .gxa-report-actions > a {
-    width: 100% !important;
+  .gxa-report-bottom-pager-btn {
+    padding: 6px 11px !important;
+    font-size: 12px !important;
+  }
+
+  .gxa-report-actions {
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 8px !important;
+    margin-top: 22px !important;
+  }
+
+  .gxa-report-action-home {
+    width: auto !important;
+    max-width: 100% !important;
+    padding: 5px 14px !important;
+    font-size: 12px !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+    color: #4A5A78 !important;
+    border-color: #DCE3EE !important;
+  }
+
+  .gxa-report-action-home .gxa-report-action-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 240px;
+  }
+
+  .gxa-report-actions-main {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    width: 100%;
+    flex-wrap: wrap !important;
+  }
+
+  .gxa-report-actions-main > .gxa-report-action-btn {
+    flex: 0 1 auto !important;
+    width: auto !important;
+    padding: 7px 14px !important;
+    font-size: 12.5px !important;
+    border-radius: 6px !important;
+    white-space: nowrap;
     justify-content: center !important;
     box-sizing: border-box;
+  }
+
+  .gxa-report-dl-label--desktop {
+    display: none !important;
+  }
+
+  .gxa-report-dl-label--mobile {
+    display: inline !important;
   }
 
   .gxa-report-about {
@@ -1173,11 +1230,11 @@ img {
   }
 
   .gxa-report-title {
-    font-size: 22px !important;
+    font-size: 20px !important;
   }
 
   .gxa-report-banner {
-    padding: 22px 16px !important;
+    padding: 18px 16px !important;
   }
 
   .gxa-onb-stepper-label {

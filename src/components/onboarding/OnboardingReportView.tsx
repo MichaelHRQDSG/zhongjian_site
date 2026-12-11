@@ -1009,11 +1009,13 @@ const InteractiveRadarChart: React.FC<{
   const focusedNode = nodes.find((n) => n.item.id === focusedId) || nodes[0] || null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
       <div
         className="gxa-report-radar-inner"
         style={{
+          flex: 1,
           display: 'flex',
+          alignItems: 'center',
           justifyContent: 'center',
           width: '100%',
           maxWidth: '100%',
@@ -2017,7 +2019,6 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
     [topItems],
   );
   const concernCount = concernItems.length;
-  const healthyCount = Math.max(0, topItems.length - concernCount);
 
   // 企业定制量表名（scale.name）优先于后端报告快照里的原始量表名
   const scaleTitle = scale?.name || report?.assessmentTitle || '你的心理测评报告';
@@ -2030,50 +2031,7 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
   const reportIntro = String(scale?.reportIntro || '').trim();
   const summaryText = model ? model.summary : String(report?.resultSummary || '').trim();
   const scoringVariantTitle = String(result?.scoringVariant?.title || '').trim();
-
-  // 顶部横幅右侧圆环：有总分画总分环；无总分的多维量表画「平稳维度占比环」，不再显示令人困惑的“0”
   const heroKnownBounds = hero ? hasExplicitBounds(hero, model?.preset || 'generic') : false;
-  let bannerRing: {
-    conditional?: boolean;
-    progress: number;
-    value: string;
-    caption: string;
-    sub: string;
-    level: string;
-  } | null = null;
-
-  if (hero) {
-    if (hero.conditional) {
-      bannerRing = {
-        conditional: true,
-        progress: 100,
-        value: hero.level || '—',
-        caption: hero.title || '综合判定',
-        sub: '条件组合判定',
-        level: hero.level || '—',
-      };
-    } else {
-      bannerRing = {
-        progress: heroKnownBounds ? hero.ratio * 100 : 75,
-        value: formatVisualScore(hero.score),
-        caption: model?.kind === 'score' ? '量表得分' : (hero.title || '综合总分'),
-        sub: heroKnownBounds
-          ? (hero.min > 0
-              ? `范围 ${formatVisualScore(hero.min)}–${formatVisualScore(hero.max)}`
-              : `满分 ${formatVisualScore(hero.max)}`)
-          : '本次计分',
-        level: hero.level || '已完成',
-      };
-    }
-  } else if (topItems.length > 0) {
-    bannerRing = {
-      progress: (healthyCount / topItems.length) * 100,
-      value: `${healthyCount}/${topItems.length}`,
-      caption: '平稳维度',
-      sub: concernCount > 0 ? `${concernCount} 项建议关注` : '全部维度表现平稳',
-      level: concernCount > 0 ? '建议关注' : '整体平稳',
-    };
-  }
 
   const radarItems = model?.overview === 'radar' ? model.radar : [];
   const barItems = model?.overview === 'bars' ? model.bars : [];
@@ -2139,27 +2097,27 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
         />
       ) : null}
 
-      {/* 报告主抬头横幅 */}
+      {/* 报告主抬头横幅（精简版：仅展示报告标题与基础元信息，不展示总分圆环或关注提示） */}
       <div
         className="gxa-report-banner"
         style={{
           background: `linear-gradient(135deg, ${primary} 0%, ${primaryDark} 100%)`,
           borderRadius: 12,
-          padding: '40px 44px',
+          padding: '28px 36px',
           color: '#fff',
           position: 'relative',
           overflow: 'hidden',
-          boxShadow: `0 16px 38px -18px ${primaryDark}`,
+          boxShadow: `0 14px 32px -18px ${primaryDark}`,
         }}
       >
         <div
           aria-hidden="true"
           style={{
             position: 'absolute',
-            top: -80,
-            right: -80,
-            width: 300,
-            height: 300,
+            top: -90,
+            right: -90,
+            width: 260,
+            height: 260,
             borderRadius: '50%',
             background: 'rgba(255,255,255,.05)',
           }}
@@ -2168,25 +2126,16 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
           aria-hidden="true"
           style={{
             position: 'absolute',
-            top: -120,
-            right: -120,
-            width: 400,
-            height: 400,
+            top: -130,
+            right: -130,
+            width: 350,
+            height: 350,
             borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,.08)',
+            border: '1px solid rgba(255,255,255,.07)',
           }}
         />
 
-        <div
-          className="gxa-report-hero"
-          style={{
-            position: 'relative',
-            display: 'grid',
-            gridTemplateColumns: bannerRing || showMatchCover ? '1fr auto' : '1fr',
-            gap: 36,
-            alignItems: 'center',
-          }}
-        >
+        <div className="gxa-report-hero" style={{ position: 'relative' }}>
           <div className="gxa-report-hero-copy" style={{ minWidth: 0 }}>
             <div
               className="gxa-report-kicker"
@@ -2197,8 +2146,8 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
                 flexWrap: 'wrap',
                 fontSize: 12,
                 opacity: 0.9,
-                letterSpacing: 0.8,
-                marginBottom: 14,
+                letterSpacing: 0.6,
+                marginBottom: 12,
               }}
             >
               <span
@@ -2218,202 +2167,74 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
               className="gxa-report-title"
               style={{
                 fontFamily: SERIF,
-                fontSize: 34,
+                fontSize: 30,
                 fontWeight: 700,
                 margin: 0,
-                letterSpacing: 0.8,
+                letterSpacing: 0.6,
                 lineHeight: 1.35,
                 wordBreak: 'break-word',
                 overflowWrap: 'anywhere',
               }}
             >
-              {isMatch ? (match?.title || scaleTitle) : scaleTitle}
+              {scaleTitle}
             </h1>
 
-            <div
-              className="gxa-report-sub"
-              style={{
-                opacity: 0.9,
-                fontSize: 16,
-                fontWeight: 500,
-                marginTop: 10,
-                lineHeight: 1.6,
-                wordBreak: 'break-word',
-                overflowWrap: 'anywhere',
-              }}
-            >
-              {isMatch
-                ? scaleTitle
-                : scaleSubtitle || (hero?.level ? `综合等级：${hero.level}` : '基于本次真实作答生成')}
-              <span className="gxa-report-sub-sep"> · </span>
-              <span className="gxa-report-no" title={report?.publicId ? `完整报告 ID：${report.publicId}` : undefined}>
-                报告编号 {reportNo}
-              </span>
-            </div>
-
-            {scoringVariantTitle ? (
-              <div style={{ marginTop: 12 }}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontSize: 12,
-                    padding: '3px 10px',
-                    borderRadius: 6,
-                    background: 'rgba(255,255,255,0.14)',
-                    color: 'rgba(255,255,255,0.95)',
-                  }}
-                >
-                  适用计分方案：{scoringVariantTitle}
-                </span>
+            {scaleSubtitle ? (
+              <div
+                className="gxa-report-sub"
+                style={{
+                  opacity: 0.9,
+                  fontSize: 15,
+                  fontWeight: 500,
+                  marginTop: 8,
+                  lineHeight: 1.6,
+                  wordBreak: 'break-word',
+                  overflowWrap: 'anywhere',
+                }}
+              >
+                {scaleSubtitle}
               </div>
             ) : null}
 
             <div
               className="gxa-report-meta"
-              style={{ display: 'flex', gap: '8px 16px', marginTop: 22, fontSize: 13, opacity: 0.86, flexWrap: 'wrap' }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px 12px',
+                marginTop: 14,
+                fontSize: 12.5,
+                opacity: 0.86,
+                flexWrap: 'wrap',
+              }}
             >
+              <span className="gxa-report-no" title={report?.publicId ? `完整报告 ID：${report.publicId}` : undefined}>
+                报告编号 {reportNo}
+              </span>
+              <span className="gxa-report-meta-dot" aria-hidden="true">·</span>
               <span>完成于 {reportTime}</span>
               {currentQuestionCount > 0 ? (
                 <>
-                  <span className="gxa-report-meta-dot">·</span>
-                  <span>本量表共 {currentQuestionCount} 题</span>
+                  <span className="gxa-report-meta-dot" aria-hidden="true">·</span>
+                  <span>共 {currentQuestionCount} 题</span>
                 </>
               ) : null}
               {totalEnterpriseScales > 1 ? (
                 <>
-                  <span className="gxa-report-meta-dot">·</span>
+                  <span className="gxa-report-meta-dot" aria-hidden="true">·</span>
                   <span>
                     已完成 {Math.min(completedCount, totalEnterpriseScales)} / {totalEnterpriseScales} 个授权量表
                   </span>
                 </>
-              ) : (
+              ) : null}
+              {scoringVariantTitle ? (
                 <>
-                  <span className="gxa-report-meta-dot">·</span>
-                  <span>分数与解读均由真实作答计算</span>
+                  <span className="gxa-report-meta-dot" aria-hidden="true">·</span>
+                  <span>适用计分方案：{scoringVariantTitle}</span>
                 </>
-              )}
+              ) : null}
             </div>
           </div>
-
-          {bannerRing ? (
-            <div
-              className="gxa-report-score"
-              style={{ position: 'relative', width: 168, height: 168, flexShrink: 0 }}
-            >
-              <svg viewBox="0 0 160 160" style={{ width: '100%', height: '100%' }}>
-                <circle cx="80" cy="80" r="66" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,.16)" strokeWidth="10" />
-                <circle
-                  cx="80"
-                  cy="80"
-                  r="66"
-                  fill="none"
-                  stroke="#fff"
-                  strokeWidth="10"
-                  strokeDasharray={`${clamp01(bannerRing.progress / 100) * 414.7} 414.7`}
-                  strokeLinecap="round"
-                  transform="rotate(-90 80 80)"
-                  style={{ transition: 'stroke-dasharray 0.9s ease' }}
-                />
-              </svg>
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                  padding: '0 14px',
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 11,
-                    opacity: 0.82,
-                    letterSpacing: 0.8,
-                    maxWidth: 112,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {bannerRing.caption}
-                </div>
-                <div
-                  className={
-                    bannerRing.conditional
-                      ? 'gxa-report-score-num gxa-report-score-num--text'
-                      : String(bannerRing.value).includes('/')
-                        ? 'gxa-report-score-num gxa-report-score-num--ratio'
-                        : 'gxa-report-score-num'
-                  }
-                  style={{
-                    fontSize: bannerRing.conditional
-                      ? String(bannerRing.value).length > 4
-                        ? 17
-                        : String(bannerRing.value).length > 2
-                          ? 21
-                          : 26
-                      : String(bannerRing.value).includes('/')
-                        ? 30
-                        : 38,
-                    fontWeight: 700,
-                    fontFamily: SERIF,
-                    lineHeight: 1.2,
-                    marginTop: 4,
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {bannerRing.value}
-                </div>
-                <div style={{ fontSize: 11, opacity: 0.78, marginTop: 3, maxWidth: 122, lineHeight: 1.3 }}>
-                  {bannerRing.sub}
-                </div>
-                {!bannerRing.conditional ? (
-                  <div
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 600,
-                      marginTop: 5,
-                      background: 'rgba(255,255,255,.20)',
-                      padding: '2px 10px',
-                      borderRadius: 999,
-                      maxWidth: 122,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {bannerRing.level}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ) : showMatchCover ? (
-            <div
-              className="gxa-report-score"
-              style={{
-                width: 168,
-                height: 168,
-                borderRadius: 12,
-                overflow: 'hidden',
-                border: '3px solid rgba(255,255,255,.35)',
-                flexShrink: 0,
-                background: 'rgba(255,255,255,0.1)',
-              }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={matchImage}
-                alt={match?.title || ''}
-                onError={() => setMatchImgFailed(true)}
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-              />
-            </div>
-          ) : null}
         </div>
       </div>
 
@@ -2521,12 +2342,17 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
         </div>
       ) : null}
 
-      {/* 3~12 个主维度：左交互雷达图 + 右联动维度一览 */}
+      {/* 3~12 个主维度：左交互雷达图 + 右联动维度一览（电脑端等宽等高对齐） */}
       {radarItems.length >= 3 ? (
         <section style={{ marginTop: 24 }}>
           <div
-            className="gxa-report-grid"
-            style={{ display: 'grid', gridTemplateColumns: '1.18fr 1fr', gap: 24, alignItems: 'start' }}
+            className="gxa-report-grid gxa-report-profile-grid"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+              gap: 24,
+              alignItems: 'stretch',
+            }}
           >
             <div
               className="gxa-report-panel"
@@ -2538,13 +2364,17 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
                 boxShadow: '0 4px 24px rgba(15, 46, 95, 0.05)',
                 minWidth: 0,
                 overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+                height: '100%',
+                boxSizing: 'border-box',
               }}
             >
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>心理画像</h3>
-              <p style={{ fontSize: 13, color: '#6B7A90', margin: '6px 0 14px' }}>
-                各维度得分在对应分值区间中的相对位置（点击节点可查看该维度详情）
+              <p style={{ fontSize: 13, color: '#6B7A90', margin: '6px 0 16px', lineHeight: 1.55 }}>
+                各维度在分值区间中的相对位置，点击节点可查看详情
               </p>
-              <div className="gxa-report-radar">
+              <div className="gxa-report-radar" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                 <InteractiveRadarChart
                   items={radarItems}
                   primary={primary}
@@ -2565,21 +2395,37 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
                 border: '1px solid #E8ECF3',
                 boxShadow: '0 4px 24px rgba(15, 46, 95, 0.05)',
                 minWidth: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                height: '100%',
+                boxSizing: 'border-box',
               }}
             >
               <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>维度一览</h3>
-              <p style={{ fontSize: 13, color: '#6B7A90', margin: '6px 0 16px' }}>
-                点击任意维度可快速定位至下方详细解读
+              <p style={{ fontSize: 13, color: '#6B7A90', margin: '6px 0 16px', lineHeight: 1.55 }}>
+                点击任意维度条形可快速定位至下方详细解读
               </p>
               <ZjToneSummaryStrip items={radarItems} primary={primary} />
-              <ZjBars
-                items={radarItems}
-                primary={primary}
-                preset={model?.preset || 'generic'}
-                focusedId={focusedDimId}
-                onHover={setFocusedDimId}
-                onJumpToDetail={jumpToDimensionDetail}
-              />
+              <div
+                className={
+                  radarItems.length > 6 ? 'gxa-report-bars-body gxa-report-bars-body--capped' : 'gxa-report-bars-body'
+                }
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: radarItems.length <= 5 ? 'center' : 'flex-start',
+                }}
+              >
+                <ZjBars
+                  items={radarItems}
+                  primary={primary}
+                  preset={model?.preset || 'generic'}
+                  focusedId={focusedDimId}
+                  onHover={setFocusedDimId}
+                  onJumpToDetail={jumpToDimensionDetail}
+                />
+              </div>
             </div>
           </div>
         </section>
@@ -2752,19 +2598,54 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
             </span>
           </div>
 
-          {match.description ? (
-            <p
+          {showMatchCover || match.description ? (
+            <div
               style={{
-                margin: '16px 0 0',
-                fontSize: 14.5,
-                color: '#3A4A68',
-                lineHeight: 1.88,
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
+                display: 'flex',
+                gap: 20,
+                alignItems: 'flex-start',
+                flexWrap: 'wrap',
+                marginTop: 16,
               }}
             >
-              {match.description}
-            </p>
+              {showMatchCover ? (
+                <div
+                  style={{
+                    width: 112,
+                    height: 112,
+                    borderRadius: 10,
+                    overflow: 'hidden',
+                    border: '1px solid #E8ECF3',
+                    flexShrink: 0,
+                    background: '#F7F9FC',
+                  }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={matchImage}
+                    alt={match.title || ''}
+                    onError={() => setMatchImgFailed(true)}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                </div>
+              ) : null}
+              {match.description ? (
+                <p
+                  style={{
+                    margin: 0,
+                    flex: '1 1 240px',
+                    minWidth: 0,
+                    fontSize: 14.5,
+                    color: '#3A4A68',
+                    lineHeight: 1.88,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {match.description}
+                </p>
+              ) : null}
+            </div>
           ) : null}
 
           {match.suggestions.length > 0 ? (
@@ -2974,49 +2855,52 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
       {/* 底部翻页条 */}
       {showResultPager && resultPageTotal > 1 ? (
         <div
+          className="gxa-report-bottom-pager"
           style={{
             marginTop: 24,
-            padding: '14px 18px',
+            padding: '12px 16px',
             borderRadius: 10,
             background: '#fff',
             border: '1px solid #E8ECF3',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
+            gap: 10,
             flexWrap: 'wrap',
           }}
         >
           <button
             type="button"
+            className="gxa-report-bottom-pager-btn"
             onClick={onPrevResult}
             disabled={resultPageIndex <= 0 || typeof onPrevResult !== 'function'}
             style={{
               background: resultPageIndex <= 0 ? '#F5F7FA' : '#fff',
               color: resultPageIndex <= 0 ? '#A0AAB8' : '#0F2E5F',
               border: '1px solid #E0E4EC',
-              padding: '10px 16px',
+              padding: '8px 14px',
               borderRadius: 6,
-              fontSize: 13.5,
+              fontSize: 13,
               cursor: resultPageIndex <= 0 ? 'not-allowed' : 'pointer',
             }}
           >
             ← 上一份报告
           </button>
-          <div style={{ fontSize: 13.5, color: '#4A5A78', textAlign: 'center', flex: 1 }}>
+          <div style={{ fontSize: 13, color: '#4A5A78', textAlign: 'center', flex: 1, minWidth: 120 }}>
             第 {resultPageIndex + 1} / {resultPageTotal} 份 · {scaleTitle}
           </div>
           <button
             type="button"
+            className="gxa-report-bottom-pager-btn"
             onClick={onNextResult}
             disabled={resultPageIndex >= resultPageTotal - 1 || typeof onNextResult !== 'function'}
             style={{
               background: resultPageIndex >= resultPageTotal - 1 ? '#F5F7FA' : '#fff',
               color: resultPageIndex >= resultPageTotal - 1 ? '#A0AAB8' : '#0F2E5F',
               border: '1px solid #E0E4EC',
-              padding: '10px 16px',
+              padding: '8px 14px',
               borderRadius: 6,
-              fontSize: 13.5,
+              fontSize: 13,
               cursor: resultPageIndex >= resultPageTotal - 1 ? 'not-allowed' : 'pointer',
             }}
           >
@@ -3025,87 +2909,125 @@ export const OnboardingReportView: React.FC<OnboardingReportViewProps> = ({
         </div>
       ) : null}
 
-      {/* 操作按钮组 */}
+      {/* 操作按钮组：返回首页置顶（左向箭头），移动端采用紧凑双层按钮排版 */}
       <div
         className="gxa-report-actions"
-        style={{ display: 'flex', gap: 12, justifyContent: 'center', marginTop: 34, flexWrap: 'wrap' }}
+        style={{
+          display: 'flex',
+          gap: 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginTop: 30,
+          flexWrap: 'wrap',
+        }}
       >
-        {typeof onBack === 'function' ? (
-          <button
-            type="button"
-            onClick={onBack}
-            style={{
-              background: '#fff',
-              color: '#0F2E5F',
-              border: '1px solid #D8E0EC',
-              padding: '12px 22px',
-              borderRadius: 6,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              boxSizing: 'border-box',
-            }}
-          >
-            ← 返回量表选择
-          </button>
-        ) : null}
-        {typeof onDownload === 'function' ? (
-          <button
-            type="button"
-            onClick={onDownload}
-            disabled={downloadState.busy}
-            title={downloadScope === 'all' ? '把全部已完成量表的结果合成一份 PDF 下载' : '下载本量表结果 PDF'}
-            style={{
-              background: primary,
-              color: '#fff',
-              border: `1px solid ${primary}`,
-              padding: '12px 24px',
-              borderRadius: 6,
-              fontSize: 14,
-              fontWeight: 600,
-              cursor: downloadState.busy ? 'wait' : 'pointer',
-              opacity: downloadState.busy ? 0.72 : 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              boxSizing: 'border-box',
-              boxShadow: `0 10px 22px -12px ${primary}`,
-            }}
-          >
-            <Icon name="chart" size={15} />
-            {downloadState.busy
-              ? '正在生成报告 PDF…'
-              : downloadScope === 'all'
-                ? `下载全部报告 PDF（${resultPageTotal} 份）`
-                : '下载测评报告 PDF'}
-          </button>
-        ) : null}
         <a
           href={homeHref}
+          className="gxa-report-action-btn gxa-report-action-home"
           style={{
             background: '#fff',
-            color: '#0F2E5F',
+            color: '#4A5A78',
             border: '1px solid #D8E0EC',
-            padding: '12px 22px',
+            padding: '10px 18px',
             borderRadius: 6,
-            fontSize: 14,
+            fontSize: 13.5,
             fontWeight: 500,
             cursor: 'pointer',
-            display: 'flex',
+            display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 8,
+            gap: 6,
             textDecoration: 'none',
             boxSizing: 'border-box',
+            lineHeight: 1.35,
           }}
         >
-          返回{siteName}首页 <Icon name="arrow" size={14} />
+          <span aria-hidden="true">←</span>
+          <span className="gxa-report-action-text">返回{siteName}首页</span>
         </a>
+
+        {typeof onBack === 'function' || typeof onDownload === 'function' ? (
+          <div
+            className="gxa-report-actions-main"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            {typeof onBack === 'function' ? (
+              <button
+                type="button"
+                onClick={onBack}
+                className="gxa-report-action-btn gxa-report-action-back"
+                style={{
+                  background: '#fff',
+                  color: '#0F2E5F',
+                  border: '1px solid #D8E0EC',
+                  padding: '10px 18px',
+                  borderRadius: 6,
+                  fontSize: 13.5,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  boxSizing: 'border-box',
+                  lineHeight: 1.35,
+                }}
+              >
+                <span aria-hidden="true">←</span>
+                <span>返回量表选择</span>
+              </button>
+            ) : null}
+            {typeof onDownload === 'function' ? (
+              <button
+                type="button"
+                onClick={onDownload}
+                disabled={downloadState.busy}
+                className="gxa-report-action-btn gxa-report-action-download"
+                title={downloadScope === 'all' ? '把全部已完成量表的结果合成一份 PDF 下载' : '下载本量表结果 PDF'}
+                style={{
+                  background: primary,
+                  color: '#fff',
+                  border: `1px solid ${primary}`,
+                  padding: '10px 20px',
+                  borderRadius: 6,
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                  cursor: downloadState.busy ? 'wait' : 'pointer',
+                  opacity: downloadState.busy ? 0.72 : 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  boxSizing: 'border-box',
+                  lineHeight: 1.35,
+                  boxShadow: `0 8px 18px -10px ${primary}`,
+                }}
+              >
+                <Icon name="chart" size={14} />
+                <span className="gxa-report-dl-label--desktop">
+                  {downloadState.busy
+                    ? '正在生成报告 PDF…'
+                    : downloadScope === 'all'
+                      ? `下载全部报告 PDF（${resultPageTotal} 份）`
+                      : '下载测评报告 PDF'}
+                </span>
+                <span className="gxa-report-dl-label--mobile">
+                  {downloadState.busy
+                    ? '生成 PDF 中…'
+                    : downloadScope === 'all'
+                      ? `下载全部 PDF (${resultPageTotal})`
+                      : '下载报告 PDF'}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {downloadState.message ? (
