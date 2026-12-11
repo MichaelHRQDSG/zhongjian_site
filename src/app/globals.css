@@ -163,6 +163,14 @@ img {
   animation: zjLoginFade 0.2s ease-out both;
 }
 
+.gxa-band-chips--mobile {
+  display: none;
+}
+
+.gxa-band-chips--always {
+  display: flex;
+}
+
 @media (min-width: 640px) {
   .zj-login-sheet {
     animation-name: zjLoginPop;
@@ -925,7 +933,42 @@ img {
   }
 
   .gxa-report-score-num {
-    font-size: 34px !important;
+    font-size: 32px !important;
+  }
+
+  .gxa-report-score-num.gxa-report-score-num--ratio {
+    font-size: 24px !important;
+  }
+
+  .gxa-report-score-num.gxa-report-score-num--text {
+    font-size: 16px !important;
+  }
+
+  .gxa-hero-score-grid {
+    grid-template-columns: 1fr !important;
+    padding: 22px 16px !important;
+    gap: 18px !important;
+  }
+
+  .gxa-hero-score-footer {
+    padding: 18px 16px 20px !important;
+  }
+
+  .gxa-band-inline-labels {
+    display: none !important;
+  }
+
+  .gxa-band-chips--mobile {
+    display: flex !important;
+  }
+
+  .gxa-report-switcher {
+    padding: 14px 14px !important;
+  }
+
+  .gxa-report-tabs > button {
+    flex: 1 1 100%;
+    justify-content: flex-start;
   }
 
   .gxa-report-page {

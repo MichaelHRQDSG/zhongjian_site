@@ -24,6 +24,13 @@ export default async function EnterpriseOnboardingPage({
     payload.sessionUser && typeof payload.sessionUser.id === "number"
       ? payload.sessionUser.id
       : null;
+  const sessionPrefill =
+    payload.sessionUser && (payload.sessionUser.realName || payload.sessionUser.empNo)
+      ? {
+          name: String(payload.sessionUser.realName || "").trim(),
+          empNo: String(payload.sessionUser.empNo || "").trim(),
+        }
+      : undefined;
 
   const canonicalSlug = payload.slug || slug.toLowerCase();
 
@@ -41,6 +48,9 @@ export default async function EnterpriseOnboardingPage({
       scales={toOnboardingScales(payload)}
       employeeInfoFields={payload.employeeInfoFields}
       customEmployeeInfoFields={payload.customEmployeeInfoFields}
+      hideConsultation={Boolean(payload.hideConsultation)}
+      hideLibrary={Boolean(payload.hideLibrary)}
+      initialEmployeeInfo={sessionPrefill}
     />
   );
 }

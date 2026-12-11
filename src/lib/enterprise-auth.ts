@@ -46,6 +46,26 @@ export function readEnterpriseToken(slug: string): string {
   return "";
 }
 
+/** 读取当前浏览器 cookie 中的企业登录凭证，用于判断 SSR 首屏是否已拿到同一份 token。 */
+export function readEnterpriseCookieToken(slug: string): string {
+  const normalized = normalizeAuthSlug(slug);
+  if (!normalized || typeof document === "undefined") return "";
+  const target = `${COOKIE_PREFIX}${normalized}=`;
+  const parts = (document.cookie || "").split(";");
+  for (const rawPart of parts) {
+    const part = rawPart.trim();
+    if (!part.startsWith(target)) continue;
+    const rawValue = part.slice(target.length);
+    if (!rawValue) return "";
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  return "";
+}
+
 export function writeEnterpriseToken(slug: string, token: string) {
   const normalized = normalizeAuthSlug(slug);
   if (!normalized || !canUseWindow()) return;

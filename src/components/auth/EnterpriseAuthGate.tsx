@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
 import {
   EnterpriseGateLoading,
@@ -19,10 +19,12 @@ import {
   isEnterpriseAdminPath,
   isEnterpriseHomePath,
   protectedNavigationTarget,
+  readEnterpriseCookieToken,
   readEnterpriseHandoffFromLocation,
   readEnterpriseToken,
   redeemEnterpriseHandoff,
   stripEnterpriseHandoffFromUrl,
+  writeEnterpriseToken,
   type EnterpriseAuthStatus,
   type EnterpriseSiteProfile,
 } from '@/lib/enterprise-auth';
@@ -60,6 +62,7 @@ export function EnterpriseAuthGate({
   apiBaseUrl: string;
   children: React.ReactNode;
 }) {
+  const router = useRouter();
   const pathname = usePathname() || '/';
   const searchParams = useSearchParams();
   const pathSlug = useMemo(
@@ -77,6 +80,9 @@ export function EnterpriseAuthGate({
   const [loginTarget, setLoginTarget] = useState<string | null | undefined>(undefined);
   const [profileOpen, setProfileOpen] = useState(false);
   const [passwordResetOpen, setPasswordResetOpen] = useState(false);
+  // StrictMode 下同一张一次性交接票据只发起一次兑换请求，避免二次挂载误触发 410
+  const handoffPromiseRef = useRef<{ code: string; promise: Promise<string | null> } | null>(null);
+  const refreshedKeyRef = useRef('');
 
   const handoffFromQuery = searchParams.get(ENTERPRISE_HANDOFF_QUERY_KEY) || '';
 
@@ -85,22 +91,41 @@ export function EnterpriseAuthGate({
     let cancelled = false;
 
     (async () => {
+      const initialCookieToken = readEnterpriseCookieToken(slug);
+      let redeemedToken: string | null = null;
       // 系统浏览器经「在浏览器打开」带入的一次性交接票据：先兑票再拉登录态
       const handoff = handoffFromQuery || readEnterpriseHandoffFromLocation();
       if (handoff) {
-        try {
-          await redeemEnterpriseHandoff(apiBaseUrl, slug, handoff);
-        } catch {
-          // 票据失效时仍继续走原登录流程
-        } finally {
-          if (!cancelled) stripEnterpriseHandoffFromUrl();
+        stripEnterpriseHandoffFromUrl();
+        if (!handoffPromiseRef.current || handoffPromiseRef.current.code !== handoff) {
+          handoffPromiseRef.current = {
+            code: handoff,
+            promise: redeemEnterpriseHandoff(apiBaseUrl, slug, handoff).catch(() => null),
+          };
         }
+        redeemedToken = await handoffPromiseRef.current.promise;
       }
 
       const token = readEnterpriseToken(slug);
       try {
         const status = await fetchEnterpriseAuthStatus(apiBaseUrl, slug);
-        if (!cancelled) setAuth({ slug, status, token: readEnterpriseToken(slug) || token });
+        const latestToken = readEnterpriseToken(slug) || token;
+        // localStorage 仍有有效登录态但 cookie 已过期/缺失时补写 cookie，保证后续 SSR 能读到凭证
+        if (status.authenticated && latestToken && readEnterpriseCookieToken(slug) !== latestToken) {
+          writeEnterpriseToken(slug, latestToken);
+        }
+        if (!cancelled) {
+          setAuth({ slug, status, token: latestToken });
+          // 首屏无有效 cookie（或刚通过 handoff 换入新凭证）时，服务端二级页可能已返回空内容，需触发 RSC 刷新
+          const needsServerRefresh =
+            Boolean(redeemedToken) ||
+            Boolean(status.loginRequired && status.authenticated && latestToken && initialCookieToken !== latestToken);
+          const refreshKey = `${slug}:${pathname}:${latestToken}`;
+          if (needsServerRefresh && refreshedKeyRef.current !== refreshKey) {
+            refreshedKeyRef.current = refreshKey;
+            router.refresh();
+          }
+        }
       } catch {
         if (!cancelled) setAuth({ slug, status: UNREACHABLE_STATUS, token: readEnterpriseToken(slug) || token });
       }
@@ -109,7 +134,7 @@ export function EnterpriseAuthGate({
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl, handoffFromQuery, isReportDownload, slug]);
+  }, [apiBaseUrl, handoffFromQuery, isReportDownload, pathname, router, slug]);
 
   const status = auth && auth.slug === slug ? auth.status : null;
   const needsLogin = Boolean(status?.loginRequired && !status.authenticated);

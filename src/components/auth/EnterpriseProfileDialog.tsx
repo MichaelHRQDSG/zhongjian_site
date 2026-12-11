@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 
-import { readEnterpriseToken } from '@/lib/enterprise-auth';
+import { readEnterpriseAccountId, readEnterpriseToken } from '@/lib/enterprise-auth';
 import { getBrowserAssessmentApiBaseUrl } from '@/lib/enterprise-assessments';
 import {
   EMPTY_EMPLOYEE_INFO_FORM,
@@ -12,9 +12,13 @@ import {
 import {
   fetchEnterpriseOnboardingProgress,
   OnboardingProgressConflictError,
+  onboardingStorageKeys,
+  onboardingStorageScope,
   putEnterpriseOnboardingProgressWithRetry,
   type OnboardingProgressSnapshot,
 } from '@/lib/enterprise-onboarding-progress';
+
+export const ENTERPRISE_PROFILE_UPDATED_EVENT = 'eap-enterprise-profile-updated';
 
 async function fetchEnterpriseFieldConfig(apiBaseUrl: string, slug: string) {
   const base = (apiBaseUrl || '').replace(/\/$/, '');
@@ -262,6 +266,17 @@ export function EnterpriseProfileDialog({
       });
       if (saved) {
         setProgressBase(saved);
+        try {
+          const accountId = saved.personnelId ?? readEnterpriseAccountId(slug);
+          const scope = onboardingStorageScope(slug, accountId);
+          const { basicKey } = onboardingStorageKeys(scope, slug, accountId);
+          window.localStorage.setItem(basicKey, JSON.stringify(form));
+          window.dispatchEvent(
+            new CustomEvent(ENTERPRISE_PROFILE_UPDATED_EVENT, {
+              detail: { slug: slug.toLowerCase(), progress: saved },
+            }),
+          );
+        } catch {}
         setNotice('已保存，换设备登录后会自动带入');
         window.setTimeout(() => onClose(), 600);
       } else {
@@ -285,6 +300,15 @@ export function EnterpriseProfileDialog({
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -355,7 +379,7 @@ export function EnterpriseProfileDialog({
             </div>
           ) : (
             <div style={{ display: 'grid', gap: 18 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+              <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 {show('empNo') && (
                   <FormField label="工号" required={required.includes('empNo')}>
                     <input value={form.empNo || ''} onChange={(e) => set('empNo', e.target.value)} style={fieldStyle} />

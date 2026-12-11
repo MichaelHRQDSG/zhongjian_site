@@ -46,8 +46,9 @@ import {
   isRestrictedInAppBrowser,
 } from '@/lib/download-report-pdf';
 import { createReportDownloadUrl } from '@/lib/enterprise-report-download';
+import { ENTERPRISE_PROFILE_UPDATED_EVENT } from '@/components/auth/EnterpriseProfileDialog';
+import { OnboardingReportView } from '@/components/onboarding/OnboardingReportView';
 import { OpenInBrowserGuide } from '@/components/onboarding/OpenInBrowserGuide';
-import { bandForScore, buildReportVisualModel, formatVisualScore } from '@/lib/report-visual-model';
 import {
   describeDynamicAnswerIssue,
   getOnboardingQuestionInputType,
@@ -92,6 +93,30 @@ function createSubmissionId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+function mergeResultEntry(baseItem, incomingItem) {
+  if (!incomingItem || typeof incomingItem !== 'object') return baseItem;
+  if (!baseItem || typeof baseItem !== 'object') return incomingItem;
+  const baseTime = Date.parse(String(baseItem.completedAt || baseItem.submittedAt || ''));
+  const incomingTime = Date.parse(String(incomingItem.completedAt || incomingItem.submittedAt || ''));
+  if (Number.isFinite(baseTime) && Number.isFinite(incomingTime) && baseTime > incomingTime) {
+    return baseItem;
+  }
+  if (baseItem.publicId && !incomingItem.publicId && !Number.isFinite(incomingTime)) {
+    return baseItem;
+  }
+  return incomingItem;
+}
+
+function mergeResultsMap(baseMap, incomingMap) {
+  const out = { ...(baseMap && typeof baseMap === 'object' ? baseMap : {}) };
+  if (!incomingMap || typeof incomingMap !== 'object') return out;
+  Object.entries(incomingMap).forEach(([scaleId, item]) => {
+    if (!scaleId || !item || typeof item !== 'object') return;
+    out[scaleId] = mergeResultEntry(out[scaleId], item);
+  });
+  return out;
+}
+
 const OnboardingAssessment = ({
   tweaks,
   scales,
@@ -105,6 +130,9 @@ const OnboardingAssessment = ({
   apiBaseUrl = '',
   employeeInfoFields,
   customEmployeeInfoFields,
+  hideConsultation = false,
+  hideLibrary = false,
+  initialEmployeeInfo,
 }: {
   tweaks?: ThemeTweaks;
   scales?: unknown[];
@@ -119,6 +147,9 @@ const OnboardingAssessment = ({
   apiBaseUrl?: string;
   employeeInfoFields?: string[];
   customEmployeeInfoFields?: Array<{ id: string; label: string }>;
+  hideConsultation?: boolean;
+  hideLibrary?: boolean;
+  initialEmployeeInfo?: { name?: string; empNo?: string };
 }) => {
   const primary = tweaks?.primary || '#1E4C9A';
   const primaryDark = tweaks?.primaryDark || '#0F2E5F';
@@ -198,7 +229,16 @@ const OnboardingAssessment = ({
     () => activeScales.find((s) => s?.id === activeScaleId) || null,
     [activeScales, activeScaleId],
   );
-  const currentResult = resultsByScale[activeScaleId] || null;
+  // 结果页兜底：若 activeScaleId 为空或指向已下线量表，回退到第一张有效量表，避免结果页空白
+  const effectiveResultScale = React.useMemo(
+    () => activeScale || activeScales[0] || null,
+    [activeScale, activeScales],
+  );
+  const currentResult = (effectiveResultScale?.id ? resultsByScale[effectiveResultScale.id] : resultsByScale[activeScaleId]) || null;
+  const activeScaleIdSet = React.useMemo(
+    () => new Set(activeScales.map((s) => String(s?.id || '')).filter(Boolean)),
+    [activeScales],
+  );
   const completedIdsForUi = React.useMemo(() => {
     const ids = new Set((completedScaleIds || []).map(String));
     Object.entries(resultsByScale || {}).forEach(([id, value]) => {
@@ -208,11 +248,16 @@ const OnboardingAssessment = ({
     });
     return Array.from(ids);
   }, [completedScaleIds, resultsByScale]);
-  const completedCount = completedIdsForUi.length;
+  // 仅统计当前企业仍授权的量表完成数，避免历史已移除量表虚增完成数并误触发 allDone
+  const completedActiveIds = React.useMemo(
+    () => completedIdsForUi.filter((id) => activeScaleIdSet.has(String(id))),
+    [activeScaleIdSet, completedIdsForUi],
+  );
+  const completedCount = completedActiveIds.length;
   const retakeMode = Boolean(activeScaleId) && retakeScaleId === activeScaleId;
   /** 选择页上每张量表的暂存情况：首次作答的进度，或已完成量表的重答进度（按当前题目定义计数） */
   const draftStatusByScale = React.useMemo(() => {
-    const done = new Set(completedIdsForUi.map(String));
+    const done = new Set(completedActiveIds.map(String));
     const status = {};
     activeScales.forEach((scale) => {
       if (!scale?.id) return;
@@ -226,32 +271,27 @@ const OnboardingAssessment = ({
       if (counts.answered > 0) status[id] = { retake: false, ...counts };
     });
     return status;
-  }, [activeScales, answersByScale, completedIdsForUi, retakeDrafts]);
+  }, [activeScales, answersByScale, completedActiveIds, retakeDrafts]);
   const inProgressScaleIds = React.useMemo(
     () => Object.keys(draftStatusByScale).filter((id) => !draftStatusByScale[id].retake),
     [draftStatusByScale],
   );
-  const allDone = activeScales.length > 0 && completedCount >= activeScales.length;
-  const reportScales = React.useMemo(() => {
-    if (activeScale) return [activeScale];
-    return activeScales;
-  }, [activeScale, activeScales]);
-  const reportQuestionCount = React.useMemo(
-    () => reportScales.reduce((sum, scale) => sum + (Array.isArray(scale?.items) ? scale.items.length : Number(scale?.total) || 0), 0),
-    [reportScales],
-  );
+  const allDone =
+    activeScales.length > 0 &&
+    activeScales.every((s) => s?.id && completedActiveIds.includes(String(s.id)));
   const resultPageIndex = React.useMemo(() => {
-    const idx = activeScales.findIndex((s) => s?.id === activeScaleId);
+    const targetId = effectiveResultScale?.id || activeScaleId;
+    const idx = activeScales.findIndex((s) => s?.id === targetId);
     return idx >= 0 ? idx : 0;
-  }, [activeScales, activeScaleId]);
+  }, [activeScales, activeScaleId, effectiveResultScale]);
   const resultPageTotal = activeScales.length;
   /** 提交当前量表后，是否还有未完成的量表（用于按钮文案与跳转） */
   const hasMoreScalesAfterSubmit = React.useMemo(() => {
     if (!activeScaleId || activeScales.length <= 1) return false;
-    const doneAfter = new Set(completedIdsForUi);
-    doneAfter.add(activeScaleId);
-    return activeScales.some((s) => s?.id && !doneAfter.has(s.id));
-  }, [activeScaleId, activeScales, completedIdsForUi]);
+    const doneAfter = new Set(completedActiveIds);
+    doneAfter.add(String(activeScaleId));
+    return activeScales.some((s) => s?.id && !doneAfter.has(String(s.id)));
+  }, [activeScaleId, activeScales, completedActiveIds]);
   const scaleSubmitLabel = retakeMode
     ? '提交重新作答 →'
     : (hasMoreScalesAfterSubmit ? '继续作答 →' : '提交作答结果 →');
@@ -304,7 +344,7 @@ const OnboardingAssessment = ({
       if (snap.activeScaleId && !answering) setActiveScaleId(String(snap.activeScaleId));
     }
     if (snap.resultsByScale && typeof snap.resultsByScale === 'object') {
-      setResultsByScale((current) => ({ ...(current || {}), ...snap.resultsByScale }));
+      setResultsByScale((current) => mergeResultsMap(current, snap.resultsByScale));
     }
     const reportIds = Array.isArray(snap.submittedReports)
       ? snap.submittedReports.map((item) => String(item?.assessmentId || '')).filter(Boolean)
@@ -387,7 +427,7 @@ const OnboardingAssessment = ({
       answersByScale,
       basicInfo,
       completedScaleIds,
-      resultsByScale: { ...remoteResults, ...localResults },
+      resultsByScale: mergeResultsMap(remoteResults, localResults),
       status: body.status === 'completed' || remote.status === 'completed' ? 'completed' : body.status,
     };
   }, []);
@@ -432,15 +472,23 @@ const OnboardingAssessment = ({
           writeEnterpriseAccountId(slug, resolvedAccountId);
           purgeLegacySharedOnboardingKeys(slug);
         }
-        let localBasic = null;
+        const prefillBasic = {
+          ...EMPTY_BASIC_FORM,
+          ...(initialEmployeeInfo?.empNo ? { empNo: String(initialEmployeeInfo.empNo).trim() } : {}),
+          ...(initialEmployeeInfo?.name ? { name: String(initialEmployeeInfo.name).trim() } : {}),
+        };
+        let localBasic = prefillBasic;
         const savedBasic = localStorage.getItem(basicKey);
         if (savedBasic) {
           const parsed = JSON.parse(savedBasic);
           if (parsed && typeof parsed === 'object') {
-            localBasic = { ...EMPTY_BASIC_FORM, ...parsed };
-            setBasicForm(localBasic);
+            const nonEmptyParsed = Object.fromEntries(
+              Object.entries(parsed).filter(([, v]) => v != null && String(v).trim() !== ''),
+            );
+            localBasic = { ...prefillBasic, ...nonEmptyParsed };
           }
         }
+        setBasicForm(localBasic);
         let restored = normalizeRestorableStep(localStorage.getItem(progressKey));
         if (
           isEmployeeInfoComplete(localBasic, employeeInfoFields)
@@ -697,6 +745,28 @@ const OnboardingAssessment = ({
     const timer = window.setTimeout(() => setSyncNotice(''), 4000);
     return () => window.clearTimeout(timer);
   }, [syncNotice]);
+
+  // 顶部登录栏「管理个人信息」保存后实时同步到本页，避免后续提交进度触发 409 冲突
+  React.useEffect(() => {
+    if (!slug) return undefined;
+    const targetSlug = String(slug).trim().toLowerCase();
+    const onProfileUpdated = (event) => {
+      const detail = event?.detail;
+      if (!detail || detail.slug !== targetSlug || !detail.progress) return;
+      suppressServerSyncRef.current = true;
+      const snap = detail.progress;
+      if (snap.basicInfo && typeof snap.basicInfo === 'object') {
+        setBasicForm((prev) => ({ ...prev, ...snap.basicInfo }));
+      }
+      if (snap.updatedAt) {
+        serverUpdatedAtRef.current = snap.updatedAt;
+      }
+      lastRemoteRef.current = snap;
+      queueMicrotask(() => { suppressServerSyncRef.current = false; });
+    };
+    window.addEventListener(ENTERPRISE_PROFILE_UPDATED_EVENT, onProfileUpdated);
+    return () => window.removeEventListener(ENTERPRISE_PROFILE_UPDATED_EVENT, onProfileUpdated);
+  }, [slug]);
 
   React.useEffect(() => {
     try {
@@ -1008,8 +1078,9 @@ const OnboardingAssessment = ({
       const reportPayload = {
         assessmentId: scale.id,
         publicId: saved?.publicId,
-        assessmentTitle: saved?.assessmentTitle || scale.name,
-        assessmentSubtitle: saved?.assessmentSubtitle || scale.subtitle,
+        // 优先保留企业链接定制的量表展示名（assessmentTitles），回退后端返回名
+        assessmentTitle: scale.name || saved?.assessmentTitle,
+        assessmentSubtitle: scale.subtitle || saved?.assessmentSubtitle,
         scoringType: saved?.scoringType,
         resultSummary: saved?.resultSummary || '',
         result: saved?.result || null,
@@ -1072,7 +1143,7 @@ const OnboardingAssessment = ({
   );
   const handleDownloadReport = React.useCallback(async () => {
     if (downloadState.busy) return;
-    const scalesForPdf = (allDone ? activeScales : (activeScale ? [activeScale] : []))
+    const scalesForPdf = (allDone ? activeScales : (effectiveResultScale ? [effectiveResultScale] : []))
       .filter((scale) => {
         const report = resultsByScale[scale?.id];
         return report && typeof report === 'object' && (report.result || report.resultSummary);
@@ -1118,9 +1189,12 @@ const OnboardingAssessment = ({
         sections: scalesForPdf.map((scale) => {
           const report = resultsByScale[scale.id] || {};
           return {
-            title: report.assessmentTitle || scale.name || '测评量表',
-            subtitle: report.assessmentSubtitle || scale.subtitle || '',
+            // 企业链接定制量表名（scale.name）优先于后端报告原名
+            title: scale.name || report.assessmentTitle || '测评量表',
+            subtitle: scale.subtitle || report.assessmentSubtitle || '',
             publicId: report.publicId,
+            reportIntro: scale.reportIntro || '',
+            completedAt: report.completedAt || report.submittedAt || '',
             // 按人口学计分方案计分的答卷用实际使用的计分结构
             structure: report.reportStructure || scale.report || null,
             result: report.result && typeof report.result === 'object' ? report.result : null,
@@ -1137,7 +1211,7 @@ const OnboardingAssessment = ({
         message: error instanceof Error && error.message ? `报告生成失败：${error.message}` : '报告生成失败，请稍后重试',
       });
     }
-  }, [activeScale, activeScales, allDone, apiBaseUrl, companyName, downloadState.busy, resultsByScale, siteName, slug]);
+  }, [activeScales, allDone, apiBaseUrl, companyName, downloadState.busy, effectiveResultScale, resultsByScale, siteName, slug]);
 
   const showStepper = step === 'basic' || step === 'select' || step === 'scale' || step === 'scaleResult';
 
@@ -1205,6 +1279,7 @@ const OnboardingAssessment = ({
             accent={accent}
             companyName={companyName}
             slogan={slogan}
+            hideConsultation={hideConsultation}
             onNext={() => goto(basicComplete ? 'select' : 'basic')}
           />
         )}
@@ -1216,6 +1291,7 @@ const OnboardingAssessment = ({
             customFields={customEmployeeInfoFields}
             form={basicForm}
             setForm={setBasicFormFromUser}
+            alreadyConsented={basicComplete}
             onNext={() => {
               goto('select');
               // 首次填完立刻落库，换设备可跳过基本信息
@@ -1227,14 +1303,14 @@ const OnboardingAssessment = ({
         {step === 'select' && (
           <StepScaleSelect
             scales={activeScales}
-            completedScaleIds={completedIdsForUi}
+            completedScaleIds={completedActiveIds}
             allDone={allDone}
             inProgressScaleIds={inProgressScaleIds}
             draftStatus={draftStatusByScale}
             primary={primary}
             primaryDark={primaryDark}
             homeHref={homeHref}
-            onBack={() => goto(basicComplete ? 'welcome' : 'basic')}
+            onBack={() => goto('basic')}
             onStart={openScale}
             onViewResult={openScaleResult}
           />
@@ -1260,22 +1336,31 @@ const OnboardingAssessment = ({
           />
         )}
         {step === 'scaleResult' && (
-          <StepReport
+          <OnboardingReportView
             report={currentResult}
-            scale={activeScale}
-            scales={allDone ? activeScales : reportScales}
-            assessmentCount={Math.max(allDone ? activeScales.length : reportScales.length, 1)}
-            questionCount={Math.max(reportQuestionCount, 1)}
+            scale={effectiveResultScale}
+            scales={allDone ? activeScales : (effectiveResultScale ? [effectiveResultScale] : activeScales)}
+            resultsByScale={resultsByScale}
+            completedCount={completedCount}
+            totalEnterpriseScales={activeScales.length}
             primary={primary}
             primaryDark={primaryDark}
             accent={accent}
             warm={warm}
             companyName={companyName}
             siteName={siteName}
+            slug={slug}
             homeHref={homeHref}
+            hideConsultation={hideConsultation}
+            hideLibrary={hideLibrary}
             submitError={submitError}
             resultPageIndex={resultPageIndex}
             resultPageTotal={allDone ? resultPageTotal : 1}
+            onSelectScale={allDone && resultPageTotal > 1 ? (id) => {
+              setActiveScaleId(id);
+              setSubmitError('');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            } : undefined}
             onPrevResult={allDone && resultPageTotal > 1 ? () => goToResultPage('prev') : undefined}
             onNextResult={allDone && resultPageTotal > 1 ? () => goToResultPage('next') : undefined}
             onDownload={handleDownloadReport}
@@ -1298,28 +1383,54 @@ const OnboardingAssessment = ({
 };
 
 // ==================== 顶部导航 ====================
-const OnbHeader = ({ primary, primaryDark, step, companyName, siteName, logoUrl, homeHref }) => (
-  <header style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 0, zIndex: 50 }}>
-    <div className="gxa-onb-header-inner" style={{ maxWidth: 1360, margin: '0 auto', padding: '16px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-      <a href={homeHref} className="gxa-onb-brand-link" style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit', minWidth: 0, flex: 1 }}>
-        <img src={logoUrl} alt="" className="gxa-onb-brand-logo" style={{ height: 44, width: 44, borderRadius: 6, flexShrink: 0, objectFit: 'cover' }}/>
-        <div style={{ minWidth: 0 }}>
-          <div className="gxa-onb-brand-title" style={{ fontSize: 18, fontWeight: 700, letterSpacing: 2, color: primary, fontFamily: '"Noto Serif SC", serif', whiteSpace: 'nowrap' }}>{siteName}</div>
-          <div className="gxa-onb-brand-sub" style={{ fontSize: 11, color: '#4A5A78', letterSpacing: 1, marginTop: 2 }}>{companyName ? `${companyName} · 员工心理测评` : '员工心理测评'}</div>
-        </div>
-      </a>
-      <div className="gxa-onb-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0 }}>
-        <div className="gxa-onb-header-meta" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#4A5A78' }}>
-          <Icon name="lock" size={14} color={primary}/>
-          <span>结果严格保密，不影响录用与晋升</span>
-        </div>
-        <a href={homeHref} className="gxa-onb-header-exit" style={{ fontSize: 13, color: '#4A5A78', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-          退出
+const FALLBACK_LOCAL_LOGO = '/assets/eap-default-logo.png';
+
+function normalizeHeaderLogo(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return FALLBACK_LOCAL_LOGO;
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(value)) {
+    return value.replace(/^https?:\/\/[^/]+/i, '') || FALLBACK_LOCAL_LOGO;
+  }
+  return value;
+}
+
+const OnbHeader = ({ primary, primaryDark, step, companyName, siteName, logoUrl, homeHref }) => {
+  const resolvedLogo = normalizeHeaderLogo(logoUrl);
+  const [logoSrc, setLogoSrc] = React.useState(resolvedLogo);
+  React.useEffect(() => {
+    setLogoSrc(resolvedLogo);
+  }, [resolvedLogo]);
+  return (
+    <header style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 0, zIndex: 50 }}>
+      <div className="gxa-onb-header-inner" style={{ maxWidth: 1360, margin: '0 auto', padding: '16px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+        <a href={homeHref} className="gxa-onb-brand-link" style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit', minWidth: 0, flex: 1 }}>
+          <img
+            src={logoSrc}
+            alt=""
+            onError={() => {
+              if (logoSrc !== FALLBACK_LOCAL_LOGO) setLogoSrc(FALLBACK_LOCAL_LOGO);
+            }}
+            className="gxa-onb-brand-logo"
+            style={{ height: 44, width: 44, borderRadius: 6, flexShrink: 0, objectFit: 'cover' }}
+          />
+          <div style={{ minWidth: 0 }}>
+            <div className="gxa-onb-brand-title" style={{ fontSize: 18, fontWeight: 700, letterSpacing: 2, color: primary, fontFamily: '"Noto Serif SC", serif', whiteSpace: 'nowrap' }}>{siteName}</div>
+            <div className="gxa-onb-brand-sub" style={{ fontSize: 11, color: '#4A5A78', letterSpacing: 1, marginTop: 2 }}>{companyName ? `${companyName} · 员工心理测评` : '员工心理测评'}</div>
+          </div>
         </a>
+        <div className="gxa-onb-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0 }}>
+          <div className="gxa-onb-header-meta" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#4A5A78' }}>
+            <Icon name="lock" size={14} color={primary}/>
+            <span>结果严格保密，不影响录用与晋升</span>
+          </div>
+          <a href={homeHref} className="gxa-onb-header-exit" style={{ fontSize: 13, color: '#4A5A78', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+            退出
+          </a>
+        </div>
       </div>
-    </div>
-  </header>
-);
+    </header>
+  );
+};
 
 // ==================== 步骤条 ====================
 const STEP_ORDER = ['basic', 'select', 'scale', 'scaleResult'];
@@ -1365,7 +1476,7 @@ const OnbFooter = ({ primary, accent, companyName, siteName }) => (
 );
 
 // ==================== Step 1: 欢迎页 ====================
-const StepWelcome = ({ assessmentCount, primary, primaryDark, accent, companyName, slogan, onNext }) => (
+const StepWelcome = ({ assessmentCount, primary, primaryDark, accent, companyName, slogan, hideConsultation = false, onNext }) => (
   <div className="gxa-onb-welcome" style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: 80, alignItems: 'start', minHeight: 'auto', width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
     <div className="gxa-onb-welcome-copy" style={{ minWidth: 0, maxWidth: '100%' }}>
       <div className="gxa-onb-welcome-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, background: '#fff', border: `1px solid ${primary}20`, padding: '8px 16px', borderRadius: 40, fontSize: 13, color: primary, marginBottom: 32, maxWidth: '100%', boxSizing: 'border-box', flexWrap: 'wrap' }}>
@@ -1388,7 +1499,9 @@ const StepWelcome = ({ assessmentCount, primary, primaryDark, accent, companyNam
         这是一次面向员工的专业心理测评，帮助你了解当前的心理状态与支持需求。
         <br/><br/>
         这不是考核，也不是筛选 —— 而是<strong style={{ color: '#0F2E5F', fontWeight: 600 }}>为你提供心理关爱与支持</strong>的起点。
-        完成后你将获得：一份可视化的心理画像、个性化的成长建议，以及可按需预约的 EAP 咨询资源。
+        {hideConsultation
+          ? '完成后你将获得：一份可视化的个人心理画像，以及针对性的成长与调节建议。'
+          : '完成后你将获得：一份可视化的心理画像、个性化的成长建议，以及可按需预约的 EAP 咨询资源。'}
       </p>
 
       {/* 四个亮点 */}
@@ -1582,8 +1695,11 @@ const DEFAULT_VISIBLE_FIELDS = [
   'livingStatus', 'hasFamily',
 ];
 
-const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, customFields, form, setForm }) => {
-  const [consentChecked, setConsentChecked] = React.useState(false);
+const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, customFields, form, setForm, alreadyConsented = false }) => {
+  const [consentChecked, setConsentChecked] = React.useState(() => Boolean(alreadyConsented));
+  React.useEffect(() => {
+    if (alreadyConsented) setConsentChecked(true);
+  }, [alreadyConsented]);
   const [consentOpen, setConsentOpen] = React.useState(false);
   const shown = Array.isArray(visibleFields) && visibleFields.length > 0
     ? DEFAULT_VISIBLE_FIELDS.filter((id) => visibleFields.includes(id))
@@ -2824,1086 +2940,6 @@ const StepScale = ({
         backLabel="暂存并返回"
         nextLabel={submitting ? '提交中…' : nextLabel}
       />
-    </div>
-  );
-};
-
-function renderScaleResultBody(result, primary, accent) {
-  if (!result || typeof result !== 'object') {
-    return (
-      <p style={{ margin: 0, fontSize: 14, color: '#4A5A78', lineHeight: 1.8 }}>
-        已成功提交本量表。详细解读可在管理端量表结果中查看。
-      </p>
-    );
-  }
-
-  if (result.type === 'match') {
-    return (
-      <div>
-        <div style={{ fontSize: 28, fontWeight: 700, color: '#0F2E5F', fontFamily: '"Noto Serif SC", serif', letterSpacing: 1 }}>
-          {result.title || result.matchTitle || '匹配结果'}
-        </div>
-        {result.description || result.matchDescription ? (
-          <p style={{ margin: '14px 0 0', fontSize: 15, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap' }}>
-            {result.description || result.matchDescription}
-          </p>
-        ) : null}
-        {result.shareText ? (
-          <div style={{ marginTop: 18, padding: '12px 14px', background: `${primary}08`, borderRadius: 6, fontSize: 13, color: primary, lineHeight: 1.7 }}>
-            {result.shareText}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (result.type === 'sum') {
-    return (
-      <div>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 48, fontWeight: 700, color: primary, fontFamily: '"Noto Serif SC", serif', lineHeight: 1 }}>
-            {result.totalScore ?? '—'}
-          </div>
-          {result.level ? (
-            <span style={{ fontSize: 15, fontWeight: 600, color: accent || primary }}>{result.level}</span>
-          ) : null}
-        </div>
-        {result.summary ? (
-          <p style={{ margin: '16px 0 0', fontSize: 14, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap' }}>
-            {result.summary}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (result.type === 'dimension' && Array.isArray(result.dimensions)) {
-    return (
-      <div>
-        {result.summary ? (
-          <p style={{ margin: '0 0 18px', fontSize: 14, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap' }}>
-            {result.summary}
-          </p>
-        ) : null}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {result.dimensions.map((dim, index) => (
-            <div key={dim.id || dim.name || index} style={{ padding: '14px 16px', background: '#FBFAF7', borderRadius: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-                <div style={{ fontSize: 15, fontWeight: 600, color: '#0F2E5F' }}>{dim.title || dim.name || `维度 ${index + 1}`}</div>
-                <div style={{ fontSize: 16, fontWeight: 700, color: primary }}>{dim.score ?? dim.average ?? '—'}</div>
-              </div>
-              {dim.level ? <div style={{ marginTop: 6, fontSize: 12, color: '#8B96A8' }}>{dim.level}</div> : null}
-              {dim.description ? (
-                <p style={{ margin: '8px 0 0', fontSize: 13, color: '#4A5A78', lineHeight: 1.75, whiteSpace: 'pre-wrap' }}>{dim.description}</p>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <p style={{ margin: 0, fontSize: 14, color: '#4A5A78', lineHeight: 1.8, whiteSpace: 'pre-wrap' }}>
-      {typeof result.summary === 'string' ? result.summary : '本量表已提交完成。'}
-    </p>
-  );
-}
-
-const StepScaleResult = ({ scale, report, primary, primaryDark, accent, onBack }) => {
-  const title = report?.assessmentTitle || scale?.name || '量表结果';
-  const subtitle = report?.assessmentSubtitle || scale?.subtitle || '';
-  const result = report?.result;
-
-  return (
-    <div style={{ maxWidth: 900, margin: '0 auto' }}>
-      <div style={{
-        background: `linear-gradient(135deg, ${primary} 0%, ${primaryDark} 100%)`,
-        borderRadius: 8, padding: '36px 40px', color: '#fff', position: 'relative', overflow: 'hidden',
-      }}>
-        <div style={{ fontSize: 12, opacity: 0.8, letterSpacing: 1, marginBottom: 10 }}>SCALE RESULT · 量表结果</div>
-        <h1 style={{
-          margin: 0, fontFamily: '"Noto Serif SC", serif', fontSize: 32, fontWeight: 700,
-          letterSpacing: 1, lineHeight: 1.35, wordBreak: 'break-word',
-        }}>
-          {title}
-        </h1>
-        {subtitle ? <p style={{ margin: '10px 0 0', fontSize: 14, opacity: 0.88, lineHeight: 1.7 }}>{subtitle}</p> : null}
-      </div>
-
-      <div style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 20, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-        {scale?.reportIntro ? (
-          <div style={{ marginBottom: 20, padding: '14px 16px', background: `${primary}08`, borderRadius: 6, fontSize: 13, color: '#4A5A78', lineHeight: 1.75, whiteSpace: 'pre-wrap' }}>
-            {scale.reportIntro}
-          </div>
-        ) : null}
-        {report?.resultSummary && !result ? (
-          <p style={{ margin: '0 0 16px', fontSize: 14, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap' }}>
-            {report.resultSummary}
-          </p>
-        ) : null}
-        {renderScaleResultBody(result, primary, accent)}
-        <p style={{ margin: '24px 0 0', fontSize: 12, color: '#8B96A8', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
-          {scale?.disclaimer || '本结果仅供参考，不作为临床诊断依据。'}
-        </p>
-      </div>
-
-      <div style={{ marginTop: 28, display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={onBack}
-          style={{
-            background: '#fff', border: '1.5px solid #D0D6E0', color: '#1A2846',
-            padding: '12px 22px', borderRadius: 4, fontSize: 14, cursor: 'pointer', fontWeight: 500,
-          }}
-        >
-          ← 返回量表选择
-        </button>
-      </div>
-    </div>
-  );
-};
-
-// ==================== Step 5: 完成提交 ====================
-const StepComplete = ({ primary, primaryDark, accent, onNext, canProceed, error, onRetry }) => {
-  React.useEffect(() => {
-    if (!canProceed) return undefined;
-    const t = setTimeout(onNext, error ? 1600 : 3000);
-    return () => clearTimeout(t);
-  }, [canProceed, onNext, error]);
-
-  return (
-    <div style={{ textAlign: 'center', paddingTop: 80, paddingBottom: 80 }}>
-      {/* 圆环动画 */}
-      <div style={{ position: 'relative', width: 140, height: 140, margin: '0 auto 32px' }}>
-        <div style={{
-          position: 'absolute', inset: 0, borderRadius: '50%',
-          background: `linear-gradient(135deg, ${primary}, ${primaryDark})`,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: `0 20px 40px -10px ${primary}66`,
-        }}>
-          <Icon name="check" size={64} color="#fff"/>
-        </div>
-        <div style={{
-          position: 'absolute', inset: -12, borderRadius: '50%',
-          border: `2px solid ${primary}30`,
-          animation: 'onbPulse 2s ease-out infinite',
-        }}/>
-      </div>
-
-      <h1 className="gxa-step-intro-title" style={{ fontFamily: '"Noto Serif SC", serif', fontSize: 42, fontWeight: 700, color: '#0F2E5F', margin: 0, letterSpacing: 2, wordBreak: 'break-word', overflowWrap: 'anywhere', padding: '0 12px' }}>
-        测评已完成，感谢你的信任
-      </h1>
-      <p style={{ fontSize: 16, color: '#4A5A78', margin: '16px 0 8px', lineHeight: 1.8 }}>
-        {error
-          ? '真实答卷未能保存到服务器，正在生成模拟报告预览……'
-          : (canProceed ? '你的心理档案正在生成中，请稍候……' : '正在保存你的量表结果，请稍候……')}
-      </p>
-      <p style={{ fontSize: 13, color: error ? '#C8161D' : '#8B96A8' }}>
-        {error
-          ? `保存未成功：${error}。不影响查看模拟结果。`
-          : '通常需要 3-5 秒 · 报告将展示模拟维度图表与建议'}
-      </p>
-
-      {/* Loading 进度条 */}
-      <div style={{ maxWidth: 380, margin: '32px auto 0', height: 4, background: '#E8ECF3', borderRadius: 2, overflow: 'hidden' }}>
-        <div style={{
-          height: '100%', background: `linear-gradient(90deg, ${primary}, ${primaryDark})`,
-          animation: 'onbProgress 3s ease-out forwards',
-        }}/>
-      </div>
-
-      <style>{`
-        @keyframes onbPulse {
-          0% { transform: scale(1); opacity: 1; }
-          100% { transform: scale(1.15); opacity: 0; }
-        }
-        @keyframes onbProgress {
-          0% { width: 0%; }
-          100% { width: 100%; }
-        }
-      `}</style>
-    </div>
-  );
-};
-
-// ==================== 报告可视化（按量表类型选择方案，见 lib/report-visual-model） ====================
-const SERIF = '"Noto Serif SC", serif';
-
-const ZJ_TONES = {
-  good: { color: '#22A879', soft: '#22A87916', text: '#167A57' },
-  mild: { color: '#E0A528', soft: '#E0A5281C', text: '#8F6510' },
-  moderate: { color: '#E07B39', soft: '#E07B391A', text: '#A4501C' },
-  severe: { color: '#C8161D', soft: '#C8161D14', text: '#9C1218' },
-};
-
-function toneStyle(tone, primary) {
-  if (tone && ZJ_TONES[tone]) return ZJ_TONES[tone];
-  return { color: primary, soft: `${primary}14`, text: primary };
-}
-
-function clamp01(value) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}
-
-function bandRangeText(band) {
-  return band.min === band.max
-    ? formatVisualScore(band.min)
-    : `${formatVisualScore(band.min)}–${formatVisualScore(band.max)}`;
-}
-
-function bandSentence(item) {
-  const band = bandForScore(item.score, item.bands);
-  if (!band || item.bands.length < 2) return '';
-  return `处于「${band.level}」区间（${bandRangeText(band)} 分）`;
-}
-
-function bandSegments(item) {
-  const span = item.max - item.min || 1;
-  return item.bands.map((band, index) => {
-    const next = item.bands[index + 1];
-    const start = clamp01((band.min - item.min) / span);
-    const end = Math.max(start, clamp01(((next ? next.min : item.max) - item.min) / span));
-    return { band, start, end };
-  });
-}
-
-function reportImageUrl(source) {
-  const value = String(source || '').trim();
-  if (!value) return '';
-  if (/^https?:\/\//i.test(value) || value.startsWith('/static/') || value.startsWith('data:')) return value;
-  return '';
-}
-
-function formatReportTime() {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-}
-
-function formatReportNo(publicId) {
-  if (publicId) return String(publicId);
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `RPT-${y}${m}${d}`;
-}
-
-const DEFAULT_SUGGESTION_CARDS = [
-    {
-      icon: 'clock',
-    title: '关注当下状态',
-    desc: '建议结合近期作息、压力与情绪变化进行自我观察，如困扰持续可使用 EAP 资源。',
-      action: '查看自我调节建议',
-    },
-    {
-      icon: 'group',
-      title: '主动建立支持网络',
-    desc: '建议与信任的人保持沟通，或在需要时预约 EAP 咨询，扩展可求助的支持网络。',
-      action: '查看近期活动',
-    },
-    {
-      icon: 'sparkle',
-    title: '持续关照自己',
-    desc: '保持对内在感受的关注，在忙碌中给自己留出喘息与恢复的空间。',
-    action: '了解更多',
-  },
-];
-
-/** 建议卡片：优先取需要关注的维度/总分里配置的建议，不够再补通用建议。 */
-function buildSuggestionCards(model) {
-  const icons = ['clock', 'group', 'sparkle'];
-  const cards = [];
-  const push = (title, desc, action = '了解更多') => {
-    const text = String(desc || '').trim();
-    if (!text || cards.length >= 3 || cards.some((card) => card.desc === text)) return;
-    cards.push({ icon: icons[cards.length], title, desc: text, action });
-  };
-  if (model) {
-    const rank = (tone) => ({ severe: 3, moderate: 2, mild: 1 }[tone] || 0);
-    const scored = [];
-    if (model.hero) scored.push(model.hero);
-    for (const group of model.groups) {
-      for (const item of group.items) {
-        scored.push(item);
-        for (const child of item.children) scored.push(child);
-      }
-    }
-    const ordered = [...scored].sort((a, b) => rank(b.tone) - rank(a.tone));
-    for (const item of ordered) {
-      for (const tip of item.suggestions) {
-        push(item === model.hero ? '整体建议' : `关于${item.title}`, tip);
-      }
-    }
-    if (model.match) {
-      for (const tip of model.match.suggestions) push(`关于${model.match.title}`, tip);
-    }
-    const focus = ordered.find((item) => rank(item.tone) >= 2 && item !== model.hero);
-    if (focus) {
-      push(
-        `关注${focus.title}`,
-        focus.description || `本次测评中${focus.title}相对需要关注，建议先观察作息、压力与支持系统，必要时使用 EAP 资源。`,
-        '查看自我调节建议',
-      );
-    }
-  }
-  for (const card of DEFAULT_SUGGESTION_CARDS) {
-    push(card.title, card.desc, card.action);
-  }
-  return cards.slice(0, 3);
-}
-
-/** 横向区间刻度：分段色带 + 当前位置 + 参考界值。 */
-const ZjBandScale = ({ item, primary }) => {
-  const tone = toneStyle(item.tone, primary);
-  const span = item.max - item.min || 1;
-  const segments = bandSegments(item);
-  const active = bandForScore(item.score, item.bands);
-  return (
-    <div>
-      <div style={{ position: 'relative', paddingTop: 12 }}>
-        <div style={{ position: 'relative', height: 10, borderRadius: 5, background: '#EEF1F6', overflow: 'hidden' }}>
-          {segments.length > 1 ? segments.map(({ band, start, end }) => (
-            <div
-              key={`${band.min}-${band.max}`}
-              style={{
-                position: 'absolute', top: 0, bottom: 0,
-                left: `${start * 100}%`, width: `${(end - start) * 100}%`,
-                background: toneStyle(band.tone, primary).color,
-                opacity: band === active ? 0.95 : 0.25,
-                borderRight: '2px solid #fff',
-              }}
-            />
-          )) : (
-            <div style={{ width: `${item.ratio * 100}%`, height: '100%', background: tone.color, borderRadius: 5, transition: 'width .8s ease' }}/>
-          )}
-          {item.markers.map((marker) => (
-            <div
-              key={marker.label}
-              title={marker.label}
-              style={{
-                position: 'absolute', top: 0, bottom: 0, width: 2,
-                left: `${clamp01((marker.value - item.min) / span) * 100}%`,
-                background: 'rgba(15,46,95,.55)',
-              }}
-            />
-          ))}
-        </div>
-        <div style={{
-          position: 'absolute', top: 0, left: `${item.ratio * 100}%`, transform: 'translateX(-50%)',
-          width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent',
-          borderTop: `8px solid ${tone.color}`,
-        }}/>
-      </div>
-      {segments.length > 1 ? (
-        <div style={{ position: 'relative', height: 34, marginTop: 6, fontSize: 11, color: '#8B96A8' }}>
-          {segments.map(({ band, start, end }) => (
-            <div
-              key={`${band.level}-${band.min}`}
-              title={`${band.level} ${bandRangeText(band)}`}
-              style={{
-                position: 'absolute', top: 0, left: `${start * 100}%`, width: `${(end - start) * 100}%`,
-                textAlign: 'center', overflow: 'hidden', padding: '0 2px', boxSizing: 'border-box',
-                color: band === active ? toneStyle(band.tone, primary).text : '#8B96A8',
-                fontWeight: band === active ? 600 : 400,
-              }}
-            >
-              <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{band.level}</div>
-              {end - start >= 0.12 ? (
-                <div style={{ whiteSpace: 'nowrap', fontSize: 10, opacity: 0.85 }}>{bandRangeText(band)}</div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 11, color: '#8B96A8' }}>
-          <span>{formatVisualScore(item.min)}</span>
-          <span>{formatVisualScore(item.max)}</span>
-        </div>
-      )}
-      {item.markers.length ? (
-        <div style={{ fontSize: 11, color: '#8B96A8', marginTop: 4 }}>
-          {item.markers.map((marker) => marker.label).join(' · ')}
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-const ZjSuggestionList = ({ items, primary }) => (items.length ? (
-  <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-    {items.map((tip, index) => (
-      <li key={`${index}-${tip}`} style={{ display: 'flex', gap: 10, fontSize: 13, color: '#4A5A78', lineHeight: 1.75 }}>
-        <span style={{
-          flexShrink: 0, width: 20, height: 20, marginTop: 2, borderRadius: '50%',
-          background: `${primary}14`, color: primary, fontSize: 11, fontWeight: 700,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>{index + 1}</span>
-        <span style={{ wordBreak: 'break-word' }}>{tip}</span>
-      </li>
-    ))}
-  </ul>
-) : null);
-
-/** 总分 / 求和得分的解读面板。 */
-const ZjScorePanel = ({ item, title, primary }) => {
-  const sentence = bandSentence(item);
-  return (
-    <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
-        <div style={{ minWidth: 0 }}>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>{title}</h3>
-          {sentence ? <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 0' }}>{sentence}</p> : null}
-        </div>
-        {item.level ? (
-          <span style={{ fontSize: 13, fontWeight: 600, color: toneStyle(item.tone, primary).text, background: toneStyle(item.tone, primary).soft, padding: '4px 12px', borderRadius: 4 }}>
-            {item.level}
-          </span>
-        ) : null}
-      </div>
-      {item.bands.length > 1 || item.markers.length ? (
-        <div style={{ marginTop: 18 }}><ZjBandScale item={item} primary={primary}/></div>
-      ) : null}
-      {item.intro ? (
-        <div style={{ marginTop: 14, padding: '10px 12px', background: '#F5F7FA', borderRadius: 4, fontSize: 12, color: '#4A5A78', lineHeight: 1.7 }}>{item.intro}</div>
-      ) : null}
-      {item.description ? (
-        <p style={{ margin: '16px 0 0', fontSize: 14, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{item.description}</p>
-      ) : null}
-      <ZjSuggestionList items={item.suggestions} primary={primary}/>
-    </div>
-  );
-};
-
-/** 维度详情（子维度嵌套展示）。 */
-const ZjDimensionCard = ({ item, primary, depth = 0 }) => {
-  const tone = toneStyle(item.tone, primary);
-  const sentence = bandSentence(item);
-  return (
-    <div
-      id={`zj-dim-${item.id}`}
-      style={{
-        padding: depth ? '14px 16px' : '18px 0',
-        borderBottom: depth ? 'none' : '1px solid #F0EBE0',
-        borderLeft: depth ? `3px solid ${tone.color}` : 'none',
-        background: depth ? '#FBFAF7' : 'transparent',
-        borderRadius: depth ? 6 : 0,
-        marginTop: depth ? 12 : 0,
-        scrollMarginTop: 96,
-      }}
-    >
-      <div className="gxa-report-dim-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-        <div style={{ minWidth: 0 }}>
-          {depth ? <div style={{ fontSize: 11, color: '#8B96A8', marginBottom: 2 }}>子维度</div> : null}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: depth ? 14 : 16, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF, wordBreak: 'break-word' }}>{item.title}</span>
-            {item.level ? (
-              <span style={{ fontSize: 11, color: tone.text, background: tone.soft, padding: '2px 8px', borderRadius: 3 }}>{item.level}</span>
-            ) : null}
-          </div>
-          {sentence ? <div style={{ fontSize: 12, color: '#8B96A8', marginTop: 4 }}>{sentence}</div> : null}
-        </div>
-        <div style={{ textAlign: 'right', flexShrink: 0, whiteSpace: 'nowrap' }}>
-          <span style={{ fontSize: 22, fontWeight: 700, color: tone.color, fontFamily: SERIF }}>{formatVisualScore(item.score)}</span>
-          <span style={{ fontSize: 12, color: '#8B96A8' }}> / {formatVisualScore(item.max)}</span>
-        </div>
-      </div>
-      <div style={{ marginTop: 10 }}><ZjBandScale item={item} primary={primary}/></div>
-      {item.intro ? (
-        <div style={{ marginTop: 10, padding: '10px 12px', background: '#F5F7FA', borderRadius: 4, fontSize: 12, color: '#4A5A78', lineHeight: 1.7 }}>{item.intro}</div>
-      ) : null}
-      {item.description ? (
-        <p style={{ margin: '10px 0 0', fontSize: 13, color: '#4A5A78', lineHeight: 1.8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{item.description}</p>
-      ) : null}
-      <ZjSuggestionList items={item.suggestions} primary={primary}/>
-      {item.children.map((child) => (
-        <ZjDimensionCard key={child.id} item={child} primary={primary} depth={depth + 1}/>
-      ))}
-    </div>
-  );
-};
-
-/** 维度条形对比（维度少于 3 个，或 CBCL 这类需要看界值的量表）。 */
-const ZjBars = ({ items, primary }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-    {items.map((item) => {
-      const tone = toneStyle(item.tone, primary);
-      const span = item.max - item.min || 1;
-      return (
-        <a key={item.id} href={`#zj-dim-${item.id}`} style={{ textDecoration: 'none', color: 'inherit', display: 'block' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
-            <span style={{ fontSize: 14, fontWeight: 600, color: '#0F2E5F', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
-            <span style={{ flexShrink: 0, fontSize: 12, color: '#8B96A8', whiteSpace: 'nowrap' }}>
-              <b style={{ fontSize: 16, color: tone.color, fontFamily: SERIF }}>{formatVisualScore(item.score)}</b> / {formatVisualScore(item.max)}
-              {item.level ? (
-                <span style={{ marginLeft: 8, color: tone.text, background: tone.soft, padding: '1px 6px', borderRadius: 3 }}>{item.level}</span>
-              ) : null}
-            </span>
-          </div>
-          <div style={{ position: 'relative', height: 8, borderRadius: 4, background: '#EEF1F6', overflow: 'hidden' }}>
-            <div style={{ width: `${Math.max(clamp01(item.ratio) * 100, 4)}%`, height: '100%', background: tone.color, borderRadius: 4, transition: 'width .8s ease' }}/>
-            {item.markers.map((marker) => (
-              <div
-                key={marker.label}
-                title={marker.label}
-                style={{ position: 'absolute', top: 0, bottom: 0, width: 2, left: `${clamp01((marker.value - item.min) / span) * 100}%`, background: 'rgba(15,46,95,.55)' }}
-              />
-            ))}
-          </div>
-        </a>
-      );
-    })}
-  </div>
-);
-
-/** 二维象限（PBI：关爱 × 控制）。 */
-const ZjQuadrant = ({ quadrant, primary }) => {
-  const size = 240;
-  const pad = 30;
-  const plot = size - pad * 2;
-  const xAt = (value) => pad + clamp01((value - quadrant.x.min) / (quadrant.x.max - quadrant.x.min)) * plot;
-  const yAt = (value) => size - pad - clamp01((value - quadrant.y.min) / (quadrant.y.max - quadrant.y.min)) * plot;
-  const point = { x: xAt(quadrant.x.score), y: yAt(quadrant.y.score) };
-  const labels = [
-    { text: quadrant.cells.lowHigh, x: pad + 6, y: pad + 16, anchor: 'start' },
-    { text: quadrant.cells.highHigh, x: size - pad - 6, y: pad + 16, anchor: 'end' },
-    { text: quadrant.cells.lowLow, x: pad + 6, y: size - pad - 8, anchor: 'start' },
-    { text: quadrant.cells.highLow, x: size - pad - 6, y: size - pad - 8, anchor: 'end' },
-  ];
-  return (
-    <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)', minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>{quadrant.title}</h3>
-        <span style={{ fontSize: 12, fontWeight: 600, color: primary, background: `${primary}12`, padding: '3px 10px', borderRadius: 3 }}>{quadrant.result}</span>
-      </div>
-      <svg viewBox={`0 0 ${size} ${size}`} style={{ width: '100%', maxWidth: 280, height: 'auto', display: 'block', margin: '12px auto 0' }} role="img" aria-label={`${quadrant.title}：${quadrant.result}`}>
-        <rect x={pad} y={pad} width={plot} height={plot} rx={8} fill="#FBFAF7" stroke="#E8ECF3"/>
-        <line x1={xAt(quadrant.x.high)} x2={xAt(quadrant.x.high)} y1={pad} y2={size - pad} stroke={primary} strokeOpacity={0.5} strokeDasharray="4 4"/>
-        <line x1={pad} x2={size - pad} y1={yAt(quadrant.y.high)} y2={yAt(quadrant.y.high)} stroke={primary} strokeOpacity={0.5} strokeDasharray="4 4"/>
-        <line x1={xAt(quadrant.x.low)} x2={xAt(quadrant.x.low)} y1={pad} y2={size - pad} stroke="#8B96A8" strokeOpacity={0.45} strokeDasharray="2 4"/>
-        <line x1={pad} x2={size - pad} y1={yAt(quadrant.y.low)} y2={yAt(quadrant.y.low)} stroke="#8B96A8" strokeOpacity={0.45} strokeDasharray="2 4"/>
-        {labels.map((label) => (
-          <text key={label.text} x={label.x} y={label.y} textAnchor={label.anchor} fontSize="12"
-            fontWeight={label.text === quadrant.result ? 700 : 400}
-            fill={label.text === quadrant.result ? primary : '#8B96A8'}>{label.text}</text>
-        ))}
-        <circle cx={point.x} cy={point.y} r="12" fill={primary} opacity="0.15"/>
-        <circle cx={point.x} cy={point.y} r="6" fill={primary} stroke="#fff" strokeWidth="2"/>
-        <text x={size / 2} y={size - 8} textAnchor="middle" fontSize="11" fill="#8B96A8">
-          {quadrant.x.label} {formatVisualScore(quadrant.x.score)} / {quadrant.x.max} →
-        </text>
-        <text x={12} y={size / 2} textAnchor="middle" fontSize="11" fill="#8B96A8" transform={`rotate(-90 12 ${size / 2})`}>
-          {quadrant.y.label} {formatVisualScore(quadrant.y.score)} / {quadrant.y.max} →
-        </text>
-      </svg>
-      <div style={{ marginTop: 6, textAlign: 'center', fontSize: 11, color: '#8B96A8' }}>虚线为高分界值，点线为低分界值</div>
-    </div>
-  );
-};
-
-/** AAS 依恋类型：亲近 × 焦虑 的 2×2 示意。 */
-const ZjMatchMap = ({ map, primary }) => {
-  const ordered = [...map.cells].sort((a, b) => b.row - a.row || a.column - b.column);
-  return (
-    <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-      <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>类型位置</h3>
-      <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 18px' }}>横向为{map.xLabel}，纵向为{map.yLabel}</p>
-      <div style={{ display: 'flex', gap: 12, maxWidth: 520 }}>
-        <div style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)', fontSize: 11, color: '#8B96A8', textAlign: 'center' }}>{map.yLabel} 低 → 高</div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            {ordered.map((cell) => (
-              <div key={cell.id} style={{
-                minHeight: 84, borderRadius: 6, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                border: `1.5px solid ${cell.active ? primary : '#E8ECF3'}`,
-                background: cell.active ? `${primary}10` : '#FBFAF7',
-              }}>
-                <span style={{ fontSize: 15, fontFamily: SERIF, fontWeight: cell.active ? 700 : 500, color: cell.active ? primary : '#8B96A8' }}>{cell.title}</span>
-                {cell.active ? (
-                  <span style={{ marginTop: 6, fontSize: 11, color: '#fff', background: primary, padding: '2px 8px', borderRadius: 10 }}>你的类型</span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-          <div style={{ marginTop: 8, textAlign: 'center', fontSize: 11, color: '#8B96A8' }}>{map.xLabel} 低 → 高</div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// ==================== Step 6: 报告预览（真实计分结果） ====================
-const StepReport = ({
-  report,
-  scale,
-  scales,
-  assessmentCount,
-  questionCount,
-  primary,
-  primaryDark,
-  accent,
-  warm,
-  companyName,
-  siteName,
-  homeHref,
-  submitError,
-  resultPageIndex = 0,
-  resultPageTotal = 1,
-  onPrevResult,
-  onNextResult,
-  onDownload,
-  downloadState = { busy: false, message: '', error: false },
-  downloadScope = 'single',
-  onBack,
-}) => {
-  const result = report?.result && typeof report.result === 'object' ? report.result : null;
-  // 按人口学计分方案计分的答卷用实际使用的计分结构，区间、维度与计分一致
-  const structure = report?.reportStructure || scale?.report || null;
-  const model = React.useMemo(
-    () => (result ? buildReportVisualModel(structure || {}, result) : null),
-    [result, structure],
-  );
-  const isMatch = model?.kind === 'match';
-  const match = model?.match || null;
-  const hero = model?.hero || null;
-  const topItems = model ? model.groups.flatMap((group) => group.items) : [];
-  const concernCount = topItems.filter((item) => item.tone === 'moderate' || item.tone === 'severe').length;
-  let ring = null;
-  if (hero) {
-    if (hero.conditional) {
-      ring = {
-        conditional: true,
-        progress: 100,
-        value: hero.level || '—',
-        caption: hero.title || '综合判定',
-        sub: '条件组合判定',
-        level: hero.level || '—',
-      };
-    } else {
-      ring = {
-        progress: hero.ratio * 100,
-        value: formatVisualScore(hero.score),
-        caption: model.kind === 'score' ? '量表总分' : (hero.title || '总分'),
-        sub: `满分 ${formatVisualScore(hero.max)}`,
-        level: hero.level || '—',
-      };
-    }
-  } else if (topItems.length) {
-    ring = {
-      progress: ((topItems.length - concernCount) / topItems.length) * 100,
-      value: String(concernCount),
-      caption: '需关注维度',
-      sub: `共 ${topItems.length} 个维度`,
-      level: concernCount ? '建议关注' : '整体平稳',
-    };
-  }
-  const radarItems = model?.overview === 'radar' ? model.radar : [];
-  const barItems = model?.overview === 'bars' ? model.bars : [];
-  const suggestions = buildSuggestionCards(model);
-  const reportNo = formatReportNo(report?.publicId);
-  const reportTime = formatReportTime();
-  const title = report?.assessmentTitle || scale?.name || '你的心理测评报告';
-  const subtitle = report?.assessmentSubtitle || scale?.subtitle || '';
-  // 固定量表（PBI/CBCL/暗黑人格）自带综述；没有计分结果时退回服务端摘要
-  const summaryText = model ? model.summary : (report?.resultSummary || '');
-  const matchImage = reportImageUrl(match?.image);
-
-  const showResultPager = resultPageTotal > 1
-    && (typeof onPrevResult === 'function' || typeof onNextResult === 'function');
-
-  return (
-    <div className="gxa-report-page" style={{ maxWidth: 1080, margin: '0 auto', width: '100%', boxSizing: 'border-box', overflowX: 'hidden' }}>
-      {submitError ? (
-        <div className="gxa-report-alert" style={{ marginBottom: 16, padding: '14px 18px', background: '#FFF6F4', border: '1px solid #F3C6C2', borderRadius: 6, color: '#8A2F2A', fontSize: 13, lineHeight: 1.7, wordBreak: 'break-word' }}>
-          真实答卷未能完整保存到服务器（{submitError}）。若下方有结果，仍来自本次计分返回。
-        </div>
-      ) : null}
-
-      {showResultPager ? (
-        <div
-          className="gxa-report-pager"
-          style={{
-            marginBottom: 16, padding: '14px 18px', borderRadius: 8,
-            background: '#fff', border: '1px solid #E8ECF3',
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
-            boxSizing: 'border-box', width: '100%',
-          }}
-        >
-          <button
-            type="button"
-            className="gxa-report-pager-btn"
-            onClick={onPrevResult}
-            disabled={resultPageIndex <= 0 || typeof onPrevResult !== 'function'}
-            style={{
-              background: resultPageIndex <= 0 ? '#F5F7FA' : '#fff',
-              color: resultPageIndex <= 0 ? '#A0AAB8' : '#0F2E5F',
-              border: '1px solid #E0E4EC',
-              padding: '10px 16px', borderRadius: 4, fontSize: 14, cursor: resultPageIndex <= 0 ? 'not-allowed' : 'pointer',
-            }}
-          >
-            ← 上一张结果
-          </button>
-          <div
-            className="gxa-report-pager-name"
-            style={{
-              fontSize: 14, color: '#0F2E5F', fontWeight: 600, textAlign: 'center',
-              flex: 1, minWidth: 0, maxWidth: '100%',
-              wordBreak: 'break-word', overflowWrap: 'anywhere',
-            }}
-          >
-            作答结果 {resultPageIndex + 1} / {resultPageTotal}
-            {scale?.name ? (
-              <span style={{
-                display: 'block', marginTop: 4, fontSize: 13, fontWeight: 500, color: '#4A5A78',
-                lineHeight: 1.45, wordBreak: 'break-word', overflowWrap: 'anywhere',
-              }}>
-                {scale.name}
-              </span>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="gxa-report-pager-btn"
-            onClick={onNextResult}
-            disabled={resultPageIndex >= resultPageTotal - 1 || typeof onNextResult !== 'function'}
-            style={{
-              background: resultPageIndex >= resultPageTotal - 1 ? '#F5F7FA' : '#fff',
-              color: resultPageIndex >= resultPageTotal - 1 ? '#A0AAB8' : '#0F2E5F',
-              border: '1px solid #E0E4EC',
-              padding: '10px 16px', borderRadius: 4, fontSize: 14,
-              cursor: resultPageIndex >= resultPageTotal - 1 ? 'not-allowed' : 'pointer',
-            }}
-          >
-            下一张结果 →
-          </button>
-        </div>
-      ) : null}
-
-      <div className="gxa-report-banner" style={{ background: `linear-gradient(135deg, ${primary} 0%, ${primaryDark} 100%)`, borderRadius: 8, padding: '44px 44px', color: '#fff', position: 'relative', overflow: 'hidden' }}>
-        <div style={{ position: 'absolute', top: -80, right: -80, width: 300, height: 300, borderRadius: '50%', background: 'rgba(255,255,255,.05)' }}/>
-        <div style={{ position: 'absolute', top: -120, right: -120, width: 400, height: 400, borderRadius: '50%', border: '1px solid rgba(255,255,255,.08)' }}/>
-
-        <div className="gxa-report-hero" style={{ position: 'relative', display: 'grid', gridTemplateColumns: (ring || matchImage) ? '1fr auto' : '1fr', gap: 40, alignItems: 'center' }}>
-          <div className="gxa-report-hero-copy" style={{ minWidth: 0 }}>
-            <div className="gxa-report-kicker" style={{ fontSize: 12, opacity: .8, letterSpacing: 1, marginBottom: 12, wordBreak: 'break-word' }}>YOUR PSYCHOLOGICAL BASELINE · 测评报告</div>
-            <h1 className="gxa-report-title" style={{ fontFamily: SERIF, fontSize: 36, fontWeight: 700, margin: 0, letterSpacing: 1, lineHeight: 1.35, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
-              {isMatch ? (match?.title || title) : title}
-            </h1>
-            <div className="gxa-report-sub" style={{ opacity: .85, fontSize: 18, fontWeight: 500, marginTop: 10, lineHeight: 1.55, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
-              {isMatch ? title : (subtitle || (hero?.level ? `结果等级：${hero.level}` : '基于本次真实作答生成'))}
-              <span className="gxa-report-sub-sep"> · </span>
-              <span className="gxa-report-no">报告编号 {reportNo}</span>
-            </div>
-            <div className="gxa-report-meta" style={{ display: 'flex', gap: 16, marginTop: 24, fontSize: 13, opacity: .85, flexWrap: 'wrap' }}>
-              <span>生成于 {reportTime}</span>
-              <span className="gxa-report-meta-dot">·</span>
-              <span>基于 {assessmentCount} 个量表 · {questionCount} 项作答</span>
-              <span className="gxa-report-meta-dot">·</span>
-              <span>分数与解读来自本次真实计分</span>
-            </div>
-          </div>
-
-          {ring ? (
-            <div className="gxa-report-score" style={{ position: 'relative', width: 168, height: 168, flexShrink: 0 }}>
-            <svg viewBox="0 0 160 160" style={{ width: '100%', height: '100%' }}>
-              <circle cx="80" cy="80" r="66" fill="none" stroke="rgba(255,255,255,.15)" strokeWidth="10"/>
-              <circle cx="80" cy="80" r="66" fill="none" stroke="#fff" strokeWidth="10"
-                  strokeDasharray={`${(clamp01(ring.progress / 100)) * 414.7} 414.7`}
-                  strokeLinecap="round" transform="rotate(-90 80 80)"
-                  style={{ transition: 'stroke-dasharray 1s ease' }}/>
-            </svg>
-              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '0 14px' }}>
-                <div style={{ fontSize: 11, opacity: .8, letterSpacing: 1, maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ring.caption}</div>
-                <div
-                  className="gxa-report-score-num"
-                  style={{
-                    fontSize: ring.conditional
-                      ? (String(ring.value).length > 4 ? 18 : String(ring.value).length > 2 ? 22 : 28)
-                      : 40,
-                    fontWeight: 700,
-                    fontFamily: SERIF,
-                    lineHeight: 1.2,
-                    marginTop: ring.conditional ? 6 : 2,
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {ring.value}
-                </div>
-                <div style={{ fontSize: 11, opacity: .75, marginTop: ring.conditional ? 6 : 0 }}>{ring.sub}</div>
-                {!ring.conditional ? (
-                  <div style={{ fontSize: 11, marginTop: 5, background: 'rgba(255,255,255,.18)', padding: '2px 10px', borderRadius: 3, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ring.level}</div>
-                ) : null}
-            </div>
-          </div>
-          ) : matchImage ? (
-            <div className="gxa-report-score" style={{ width: 168, height: 168, borderRadius: 12, overflow: 'hidden', border: '3px solid rgba(255,255,255,.35)', flexShrink: 0 }}>
-              <img src={matchImage} alt={match?.title || ''} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}/>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {summaryText ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 24, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)', fontSize: 14, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word', borderLeft: `3px solid ${primary}` }}>
-          {summaryText}
-        </div>
-      ) : null}
-
-      {model?.kind === 'score' && hero ? (
-        <ZjScorePanel item={hero} title="结果解读" primary={primary}/>
-      ) : null}
-
-      {/* 总分解读放在报告开头、各维度之前；未配置总分时不显示 */}
-      {model?.kind === 'profile' && hero ? (
-        <ZjScorePanel item={hero} title={`${hero.title || '总分'}解读`} primary={primary}/>
-      ) : null}
-
-      {model?.quadrants?.length ? (
-        <div className="gxa-report-grid" style={{ display: 'grid', gridTemplateColumns: model.quadrants.length > 1 ? '1fr 1fr' : '1fr', gap: 24, marginTop: 24 }}>
-          {model.quadrants.map((quadrant) => (
-            <ZjQuadrant key={quadrant.id} quadrant={quadrant} primary={primary}/>
-          ))}
-                  </div>
-      ) : null}
-
-      {radarItems.length >= 3 ? (
-        <div className="gxa-report-grid" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 24, marginTop: 24 }}>
-          <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, boxShadow: '0 2px 20px rgba(15,46,95,.04)', minWidth: 0, overflow: 'hidden' }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>心理画像</h3>
-            <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 20px' }}>各维度得分在其满分中的位置</p>
-            <div className="gxa-report-radar">
-              <RadarChart items={radarItems} primary={primary}/>
-                </div>
-              </div>
-          <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, boxShadow: '0 2px 20px rgba(15,46,95,.04)', minWidth: 0 }}>
-            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>维度一览</h3>
-            <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 20px' }}>点击查看对应维度的详细解读</p>
-            <ZjBars items={radarItems} primary={primary}/>
-          </div>
-        </div>
-      ) : null}
-
-      {barItems.length ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>维度对比</h3>
-          <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 20px' }}>条形长度为得分在该维度满分中的位置，竖线为参考界值</p>
-          <ZjBars items={barItems} primary={primary}/>
-        </div>
-      ) : null}
-
-      {model?.kind === 'profile' && model.groups.length ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>
-            {topItems.length > 1 ? '各维度详解' : '结果详解'}
-          </h3>
-          <p style={{ fontSize: 13, color: '#4A5A78', margin: '6px 0 8px' }}>分数、所处区间与解读均来自本次真实作答</p>
-          {model.groups.map((group, index) => (
-            <div key={`${group.title}-${index}`}>
-              {group.title ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '22px 0 4px' }}>
-                  <span style={{ width: 4, height: 16, borderRadius: 2, background: primary }}/>
-                  <span style={{ fontSize: 15, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>{group.title}</span>
-              </div>
-              ) : null}
-              {group.items.map((item) => (
-                <ZjDimensionCard key={item.id} item={item} primary={primary}/>
-            ))}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      {isMatch && match ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF }}>结果解读</h3>
-          {match.description ? (
-            <p style={{ margin: '14px 0 0', fontSize: 15, color: '#4A5A78', lineHeight: 1.85, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-              {match.description}
-            </p>
-          ) : null}
-          <ZjSuggestionList items={match.suggestions} primary={primary}/>
-          {match.shareText ? (
-            <div style={{ marginTop: 18, padding: '12px 14px', background: `${primary}08`, borderRadius: 6, fontSize: 13, color: primary, lineHeight: 1.7 }}>
-              {match.shareText}
-      </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {isMatch && match?.map ? <ZjMatchMap map={match.map} primary={primary}/> : null}
-
-      {!model ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 32, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)', fontSize: 14, color: '#4A5A78', lineHeight: 1.8 }}>
-          已成功提交本量表。详细解读可在管理端量表结果中查看，或稍后刷新本页。
-                  </div>
-      ) : null}
-
-      {Array.isArray(scales) && scales.length > 0 ? (
-        <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 24, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)', fontSize: 13, color: '#4A5A78', lineHeight: 1.8, wordBreak: 'break-word' }}>
-          本次结果来自：{scales.map((item) => item.name || item.id).filter(Boolean).join('、')}。
-                  </div>
-      ) : null}
-
-      <div className="gxa-report-panel" style={{ background: '#fff', borderRadius: 8, padding: 40, marginTop: 24, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-          <Icon name="sparkle" size={22} color={primary}/>
-          <h3 style={{ margin: 0, fontSize: 20, fontWeight: 700, color: '#0F2E5F', fontFamily: SERIF }}>给你的 3 条个性化建议</h3>
-                </div>
-        <p style={{ fontSize: 13, color: '#4A5A78', margin: '0 0 24px' }}>根据本次测评结果整理的关注重点</p>
-
-        <div className="gxa-report-tips" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20 }}>
-          {suggestions.map((s, i) => (
-            <div key={i} style={{ padding: 24, background: warm, borderRadius: 6, position: 'relative', minWidth: 0 }}>
-              <div style={{ position: 'absolute', top: 20, right: 20, fontSize: 42, opacity: .1, color: primary, fontFamily: SERIF, lineHeight: 1 }}>{i + 1}</div>
-              <div style={{ width: 44, height: 44, borderRadius: 8, background: '#fff', color: primary, display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-                <Icon name={s.icon} size={22}/>
-              </div>
-              <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: '#0F2E5F', fontFamily: SERIF, wordBreak: 'break-word' }}>{s.title}</h4>
-              <p style={{ fontSize: 13, color: '#4A5A78', lineHeight: 1.8, marginTop: 8, marginBottom: 0, wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>{s.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-      {showResultPager ? (
-                <div style={{
-          marginTop: 28, padding: '14px 18px', borderRadius: 8,
-          background: '#fff', border: '1px solid #E8ECF3',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
-        }}>
-          <button
-            type="button"
-            onClick={onPrevResult}
-            disabled={resultPageIndex <= 0 || typeof onPrevResult !== 'function'}
-            style={{
-              background: resultPageIndex <= 0 ? '#F5F7FA' : '#fff',
-              color: resultPageIndex <= 0 ? '#A0AAB8' : '#0F2E5F',
-              border: '1px solid #E0E4EC',
-              padding: '10px 16px', borderRadius: 4, fontSize: 14, cursor: resultPageIndex <= 0 ? 'not-allowed' : 'pointer',
-            }}
-          >
-            ← 上一张结果
-          </button>
-          <div style={{ fontSize: 14, color: '#4A5A78', textAlign: 'center', flex: 1 }}>
-            {resultPageIndex + 1} / {resultPageTotal}
-        </div>
-          <button
-            type="button"
-            onClick={onNextResult}
-            disabled={resultPageIndex >= resultPageTotal - 1 || typeof onNextResult !== 'function'}
-            style={{
-              background: resultPageIndex >= resultPageTotal - 1 ? '#F5F7FA' : '#fff',
-              color: resultPageIndex >= resultPageTotal - 1 ? '#A0AAB8' : '#0F2E5F',
-              border: '1px solid #E0E4EC',
-              padding: '10px 16px', borderRadius: 4, fontSize: 14,
-              cursor: resultPageIndex >= resultPageTotal - 1 ? 'not-allowed' : 'pointer',
-            }}
-          >
-            下一张结果 →
-          </button>
-      </div>
-      ) : null}
-
-      <div className="gxa-report-actions" style={{ display: 'flex', gap: 12, justifyContent: 'center', marginTop: 40, flexWrap: 'wrap' }}>
-        {typeof onBack === 'function' ? (
-          <button
-            type="button"
-            onClick={onBack}
-            style={{ background: '#fff', color: '#0F2E5F', border: '1px solid #E0E4EC', padding: '12px 22px', borderRadius: 4, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, boxSizing: 'border-box' }}
-          >
-            ← 返回量表选择
-        </button>
-        ) : null}
-        {typeof onDownload === 'function' ? (
-          <button
-            type="button"
-            onClick={onDownload}
-            disabled={downloadState.busy}
-            title={downloadScope === 'all' ? '把全部量表的结果合成一份 PDF 下载' : '下载本量表结果 PDF'}
-            style={{ background: primary, color: '#fff', border: `1px solid ${primary}`, padding: '12px 22px', borderRadius: 4, fontSize: 14, fontWeight: 600, cursor: downloadState.busy ? 'wait' : 'pointer', opacity: downloadState.busy ? 0.7 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, boxSizing: 'border-box', boxShadow: `0 10px 22px -12px ${primary}` }}
-          >
-            <Icon name="edit" size={14}/> {downloadState.busy ? '正在生成报告…' : '下载完整报告 PDF'}
-        </button>
-        ) : null}
-        <a href={homeHref} style={{ background: '#fff', color: '#0F2E5F', border: '1px solid #E0E4EC', padding: '12px 22px', borderRadius: 4, fontSize: 14, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, textDecoration: 'none', boxSizing: 'border-box' }}>
-          返回{siteName}首页 <Icon name="arrow" size={14}/>
-        </a>
-      </div>
-      {downloadState.message ? (
-        <div
-          role={downloadState.error ? 'alert' : 'status'}
-          style={{
-            marginTop: 14, padding: '10px 16px', borderRadius: 6, fontSize: 13, lineHeight: 1.7, textAlign: 'center',
-            background: downloadState.error ? '#FFF6F4' : '#EEF7F2',
-            border: `1px solid ${downloadState.error ? '#F3C6C2' : '#BFE3D0'}`,
-            color: downloadState.error ? '#8A2F2A' : '#1F6B4A',
-            wordBreak: 'break-word',
-          }}
-        >
-          {downloadState.message}
-        </div>
-      ) : null}
-
-      <div className="gxa-report-about" style={{ marginTop: 32, padding: '20px 24px', background: '#FBFAF7', borderRadius: 6, borderLeft: `3px solid ${primary}`, fontSize: 13, color: '#4A5A78', lineHeight: 1.8, wordBreak: 'break-word', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
-        <strong style={{ color: '#0F2E5F' }}>关于本报告 · </strong>
-        {scale?.disclaimer || '本结果仅供参考，不作为临床诊断依据。分数与解读根据本次真实作答计算。'}
-      </div>
-    </div>
-  );
-};
-
-// ==================== 雷达图组件 ====================
-function wrapRadarLabel(name, maxChars = 5) {
-  const text = String(name || '').replace(/^维度[一二三四五六七八九十\d]+[：:]\s*/, '').trim() || '维度';
-  const lines = [];
-  for (let index = 0; index < text.length; index += maxChars) {
-    lines.push(text.slice(index, index + maxChars));
-  }
-  return lines.slice(0, 2);
-}
-
-const RadarChart = ({ items, primary }) => {
-  const size = 420;
-  const cx = size / 2;
-  const cy = size / 2;
-  const maxR = 118;
-  const count = items.length;
-  const angles = items.map((_, index) => ((-90 + index * (360 / Math.max(count, 1))) * Math.PI) / 180);
-
-  const points = items.map((item, i) => {
-    const r = Math.max(0.08, clamp01(item.ratio)) * maxR;
-    return [cx + r * Math.cos(angles[i]), cy + r * Math.sin(angles[i])];
-  });
-  const pointsStr = points.map(p => p.join(',')).join(' ');
-
-  const axisEnd = angles.map(a => [cx + maxR * Math.cos(a), cy + maxR * Math.sin(a)]);
-  const labelPos = angles.map(a => [cx + (maxR + 36) * Math.cos(a), cy + (maxR + 36) * Math.sin(a)]);
-
-  return (
-    <div className="gxa-report-radar-inner" style={{ display: 'flex', justifyContent: 'center', padding: '10px 0', width: '100%', maxWidth: '100%', overflow: 'hidden' }}>
-      <svg viewBox={`0 0 ${size} ${size}`} style={{ width: '100%', maxWidth: size, height: 'auto', display: 'block' }}>
-        {[100, 75, 50, 25].map(v => {
-          const r = (v / 100) * maxR;
-          const grid = angles.map(a => [cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-          return <polygon key={v} points={grid.map(p => p.join(',')).join(' ')} fill="none" stroke="#E8ECF3" strokeWidth="0.7"/>;
-        })}
-        {axisEnd.map((p, i) => (
-          <line key={i} x1={cx} y1={cy} x2={p[0]} y2={p[1]} stroke="#E8ECF3" strokeWidth="0.7"/>
-        ))}
-        <polygon points={pointsStr} fill={primary} fillOpacity="0.22" stroke={primary} strokeWidth="2" strokeLinejoin="miter"/>
-        {labelPos.map((p, i) => {
-          const lines = wrapRadarLabel(items[i].label);
-          return (
-            <text key={i} x={p[0]} y={p[1] - ((lines.length - 1) * 7)} textAnchor="middle" fontSize="12" fontWeight="600" fill="#0F2E5F">
-              {lines.map((line, lineIndex) => (
-                <tspan key={`${line}-${lineIndex}`} x={p[0]} dy={lineIndex === 0 ? 0 : 14}>{line}</tspan>
-              ))}
-            </text>
-          );
-        })}
-      </svg>
     </div>
   );
 };

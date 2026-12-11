@@ -9,6 +9,8 @@ export interface RedeemedReportItem {
   assessmentId: string;
   assessmentTitle?: string;
   assessmentSubtitle?: string;
+  reportIntro?: string;
+  completedAt?: string;
   resultSummary?: string;
   result?: Record<string, unknown> | null;
   reportStructure?: ReportPdfSection["structure"];
@@ -129,6 +131,8 @@ export function toReportPdfOptions(payload: RedeemedReportPayload): ReportPdfOpt
       title: report.assessmentTitle || "测评量表",
       subtitle: report.assessmentSubtitle || "",
       publicId: report.publicId,
+      reportIntro: report.reportIntro || "",
+      completedAt: report.completedAt || "",
       structure: report.reportStructure || null,
       result:
         report.result && typeof report.result === "object"
