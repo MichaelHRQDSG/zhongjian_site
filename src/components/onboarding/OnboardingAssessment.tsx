@@ -3232,8 +3232,11 @@ const ZjBandScale = ({ item, primary }) => {
   );
 };
 
+// 有建议内容时才展示「建议项：」标题及建议列表
 const ZjSuggestionList = ({ items, primary }) => (items.length ? (
-  <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+  <div style={{ marginTop: 12 }}>
+  <div style={{ fontSize: 13, fontWeight: 700, color: '#1F2A44', lineHeight: 1.75 }}>建议项：</div>
+  <ul style={{ listStyle: 'none', margin: '6px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
     {items.map((tip, index) => (
       <li key={`${index}-${tip}`} style={{ display: 'flex', gap: 10, fontSize: 13, color: '#4A5A78', lineHeight: 1.75 }}>
         <span style={{
@@ -3245,6 +3248,7 @@ const ZjSuggestionList = ({ items, primary }) => (items.length ? (
       </li>
     ))}
   </ul>
+  </div>
 ) : null);
 
 /** 总分 / 求和得分的解读面板。 */

@@ -708,8 +708,8 @@ export function buildReportVisualModel(
     scores.push(
       buildScore({
         id,
+        // 维度说明只给编辑人员看，来访端不展示
         title: String(raw.title || definition?.title || `维度 ${index + 1}`),
-        intro: definition?.intro,
         score: finite(raw.score) ?? 0,
         level: String(raw.level || ""),
         description: itemDescription(raw),
