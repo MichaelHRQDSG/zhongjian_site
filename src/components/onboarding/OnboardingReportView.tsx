@@ -711,7 +711,7 @@ const ZjSuggestionList: React.FC<{ items: string[]; primary: string }> = ({ item
     </ul>
   ) : null;
 
-/** 总分 / 求和得分主卡片：左侧仪表或条件判定徽章，右侧区间刻度、解读与建议。 */
+/** 总分 / 求和得分主卡片：左上标题；有区间刻度等明细时明细在左、仪表在右，否则仪表居中。 */
 const ZjHeroScorePanel: React.FC<{
   item: VisualScore;
   title: string;
@@ -724,6 +724,12 @@ const ZjHeroScorePanel: React.FC<{
   const sentence = conditional ? '' : bandSentence(item);
   const showScaleBar = !conditional && (item.bands.length > 1 || item.markers.length > 0);
   const hasFooterText = Boolean(item.description || item.suggestions.length);
+  const hasDetail = Boolean(sentence || showScaleBar || item.intro);
+  const visual = conditional ? (
+    <ZjConditionalEmblem item={item} caption={caption} primary={primary} />
+  ) : (
+    <ZjScoreGauge item={item} caption={caption} knownBounds={knownBounds} primary={primary} />
+  );
 
   return (
     <section
@@ -738,65 +744,75 @@ const ZjHeroScorePanel: React.FC<{
         overflow: 'hidden',
       }}
     >
-      <div
-        className="gxa-hero-score-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 260px) minmax(0, 1fr)',
-          gap: 28,
-          padding: '28px 32px',
-          alignItems: 'center',
-        }}
-      >
-        {conditional ? (
-          <ZjConditionalEmblem item={item} caption={caption} primary={primary} />
-        ) : (
-          <ZjScoreGauge item={item} caption={caption} knownBounds={knownBounds} primary={primary} />
-        )}
-
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: primary, letterSpacing: 0.8 }}>{eyebrow}</div>
-          <h3
-            style={{
-              margin: '6px 0 0',
-              fontSize: 20,
-              fontWeight: 700,
-              color: '#0F2E5F',
-              fontFamily: SERIF,
-              wordBreak: 'break-word',
-            }}
-          >
-            {title}
-          </h3>
-          {sentence ? (
-            <p style={{ margin: '6px 0 0', fontSize: 13.5, color: '#4A5A78', lineHeight: 1.6 }}>{sentence}</p>
-          ) : null}
-
-          {showScaleBar ? (
-            <div style={{ marginTop: 18 }}>
-              <ZjBandScale item={item} primary={primary} />
-            </div>
-          ) : null}
-
-          {item.intro ? (
-            <div
-              style={{
-                marginTop: 14,
-                padding: '10px 14px',
-                background: '#F7F9FC',
-                border: '1px solid #E8ECF3',
-                borderRadius: 6,
-                fontSize: 12.5,
-                color: '#4A5A78',
-                lineHeight: 1.7,
-                wordBreak: 'break-word',
-              }}
-            >
-              {item.intro}
-            </div>
-          ) : null}
-        </div>
+      <div className="gxa-hero-score-head" style={{ padding: '24px 32px 0' }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: primary, letterSpacing: 0.8 }}>{eyebrow}</div>
+        <h3
+          style={{
+            margin: '6px 0 0',
+            fontSize: 20,
+            fontWeight: 700,
+            color: '#0F2E5F',
+            fontFamily: SERIF,
+            wordBreak: 'break-word',
+          }}
+        >
+          {title}
+        </h3>
       </div>
+
+      {hasDetail ? (
+        <div
+          className="gxa-hero-score-grid"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 260px)',
+            gap: 28,
+            padding: '16px 32px 28px',
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            {sentence ? (
+              <p style={{ margin: 0, fontSize: 13.5, color: '#4A5A78', lineHeight: 1.6 }}>{sentence}</p>
+            ) : null}
+
+            {showScaleBar ? (
+              <div style={{ marginTop: sentence ? 18 : 0 }}>
+                <ZjBandScale item={item} primary={primary} />
+              </div>
+            ) : null}
+
+            {item.intro ? (
+              <div
+                style={{
+                  marginTop: sentence || showScaleBar ? 14 : 0,
+                  padding: '10px 14px',
+                  background: '#F7F9FC',
+                  border: '1px solid #E8ECF3',
+                  borderRadius: 6,
+                  fontSize: 12.5,
+                  color: '#4A5A78',
+                  lineHeight: 1.7,
+                  wordBreak: 'break-word',
+                }}
+              >
+                {item.intro}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="gxa-hero-score-visual" style={{ display: 'flex', justifyContent: 'center', minWidth: 0 }}>
+            <div style={{ width: '100%', maxWidth: 260 }}>{visual}</div>
+          </div>
+        </div>
+      ) : (
+        <div
+          className="gxa-hero-score-solo"
+          style={{ display: 'flex', justifyContent: 'center', padding: '8px 32px 28px' }}
+        >
+          <div style={{ width: '100%', maxWidth: 260 }}>{visual}</div>
+        </div>
+      )}
 
       {hasFooterText ? (
         <div
