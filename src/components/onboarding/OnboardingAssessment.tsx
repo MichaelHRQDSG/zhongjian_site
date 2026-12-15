@@ -1223,9 +1223,19 @@ const OnboardingAssessment = ({
       color: '#1A2846',
       fontFamily: '"Noto Sans SC", "PingFang SC", system-ui, sans-serif',
     }}>
-      <OnbHeader primary={primary} primaryDark={primaryDark} step={step} companyName={companyName} siteName={siteName} logoUrl={logoUrl} homeHref={homeHref}/>
-
-      {showStepper && <OnbStepper primary={primary} step={step}/>}
+      <div
+        className="zj-sticky-header zj-onb-sticky-stack"
+        style={{
+          position: 'sticky',
+          top: 'var(--zj-session-bar-offset, 0px)',
+          zIndex: 50,
+          background: '#fff',
+          boxShadow: '0 4px 14px -8px rgba(15, 46, 95, 0.08)',
+        }}
+      >
+        <OnbHeader primary={primary} primaryDark={primaryDark} step={step} companyName={companyName} siteName={siteName} logoUrl={logoUrl} homeHref={homeHref}/>
+        {showStepper && <OnbStepper primary={primary} step={step}/>}
+      </div>
 
       {syncNotice ? (
         <div
@@ -1400,7 +1410,7 @@ const OnbHeader = ({ primary, primaryDark, step, companyName, siteName, logoUrl,
     setLogoSrc(resolvedLogo);
   }, [resolvedLogo]);
   return (
-    <header className="zj-sticky-header" style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 'var(--zj-session-bar-offset, 0px)', zIndex: 50 }}>
+    <header style={{ background: '#fff', borderBottom: '1px solid #E8ECF3' }}>
       <div className="gxa-onb-header-inner" style={{ maxWidth: 1360, margin: '0 auto', padding: '16px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
         <a href={homeHref} className="gxa-onb-brand-link" style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit', minWidth: 0, flex: 1 }}>
           <img
@@ -1439,11 +1449,11 @@ const OnbStepper = ({ primary, step }) => {
   const currentIdx = STEP_ORDER.indexOf(step);
   return (
     <div style={{ background: '#fff', borderBottom: '1px solid #E8ECF3' }}>
-      <div style={{ maxWidth: 900, margin: '0 auto', padding: '28px 40px', display: 'flex', alignItems: 'center', gap: 0 }} className="gxa-onb-stepper">
+      <div style={{ maxWidth: 900, margin: '0 auto', padding: '14px 40px', display: 'flex', alignItems: 'center', gap: 0 }} className="gxa-onb-stepper">
         {STEP_LABELS.map((label, i) => (
           <React.Fragment key={label}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-              <div style={{
+            <div className="gxa-onb-stepper-item" style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+              <div className="gxa-onb-stepper-dot" style={{
                 width: 30, height: 30, borderRadius: '50%',
                 background: i < currentIdx ? primary : (i === currentIdx ? '#fff' : '#F0F2F6'),
                 color: i < currentIdx ? '#fff' : (i === currentIdx ? primary : '#8B96A8'),
@@ -1456,7 +1466,7 @@ const OnbStepper = ({ primary, step }) => {
               <div className="gxa-onb-stepper-label" style={{ fontSize: 14, fontWeight: i === currentIdx ? 600 : 500, color: i === currentIdx ? '#0F2E5F' : (i < currentIdx ? '#4A5A78' : '#8B96A8') }}>{label}</div>
             </div>
             {i < STEP_LABELS.length - 1 && (
-              <div style={{ flex: 1, height: 1, background: i < currentIdx ? primary : '#E8ECF3', margin: '0 16px', transition: 'background .3s' }}/>
+              <div className="gxa-onb-stepper-line" style={{ flex: 1, height: 1, background: i < currentIdx ? primary : '#E8ECF3', margin: '0 16px', transition: 'background .3s' }}/>
             )}
           </React.Fragment>
         ))}
@@ -2534,7 +2544,7 @@ const StepScale = ({
   const retakeBanner = retake ? (
     <div className="gxa-scale-banner" style={{ marginBottom: 16, padding: '12px 16px', background: '#FFF8E8', border: '1px solid #EBD7A6', borderRadius: 6, color: '#6B5420', fontSize: 13, lineHeight: 1.7, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
       <span style={{ minWidth: 0, flex: '1 1 260px' }}>
-        你正在<strong>重新作答</strong>本量表：提交后会生成一份新的报告，原报告仍会保留；提交前原结果保持不变，重答进度会暂存在本机。
+        你正在<strong>重新作答</strong>本量表：提交后会生成一份新的报告，原报告仍会保留。
       </span>
       {typeof onDiscardRetake === 'function' ? (
         <button
@@ -2681,7 +2691,7 @@ const StepScale = ({
               : '';
             const numberValidation = item?.validation || {};
             return (
-            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 96px)' }}>
+            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 156px)' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
                 <div style={{ width: 26, height: 26, borderRadius: '50%', background: primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
                   {i + 1}
