@@ -173,11 +173,11 @@ const DesignV1 = ({
     <div className="gxa-home" style={{ background: '#FFFFFF', color: '#1A2846', fontFamily: '"Noto Sans SC", "PingFang SC", system-ui, sans-serif', minHeight: '100vh', overflow: 'visible' }}>
 
       {/* ==================== 主导航 ==================== */}
-      <header style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 0, zIndex: 50 }}>
-        <div style={{ maxWidth: 1360, margin: '0 auto', padding: '18px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <a href={homeHref} style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit' }}>
-            <img src={brand.logoUrl} alt={brand.siteName} style={{ height: 48, width: 48, borderRadius: 6, objectFit: 'cover' }}/>
-            <div>
+      <header className="zj-sticky-header" style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 'var(--zj-session-bar-offset, 0px)', zIndex: 50 }}>
+        <div className="gxa-home-header-inner" style={{ maxWidth: 1360, margin: '0 auto', padding: '18px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+          <a href={homeHref} className="gxa-onb-brand-link" style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit', minWidth: 0 }}>
+            <img src={brand.logoUrl} alt={brand.siteName} className="gxa-onb-brand-logo" style={{ height: 48, width: 48, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}/>
+            <div style={{ minWidth: 0 }}>
               <div className="gxa-onb-brand-title" style={{ fontSize: 20, fontWeight: 700, letterSpacing: 2, color: primary, fontFamily: '"Noto Serif SC", serif' }}>{brand.siteName}</div>
               {companyName ? (
                 <div className="gxa-onb-brand-sub" style={{ fontSize: 11, color: '#4A5A78', letterSpacing: 1, marginTop: 2 }}>{companyName}</div>
@@ -185,7 +185,7 @@ const DesignV1 = ({
             </div>
           </a>
 
-          <nav className="gxa-nav-desktop" style={{ display: 'flex', alignItems: 'center', gap: 32 }}>
+          <nav className="gxa-nav-desktop" style={{ display: 'flex', alignItems: 'center', gap: 32, flexShrink: 0 }}>
             {navItems.map(item => (
               <a key={item.label} href={item.href === '/onboarding' ? onboardingHref : (item.href.startsWith('#') ? siteLink(item.href) : siteLink(item.href))} style={{
                 color: '#1A2846', textDecoration: 'none',
@@ -204,7 +204,7 @@ const DesignV1 = ({
             ))}
           </nav>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
             <div className="gxa-nav-cta" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <a href={onboardingHref} style={{ background: 'transparent', border: '1px solid #D0D6E0', color: '#1A2846', padding: '10px 18px', borderRadius: 4, fontSize: 14, cursor: 'pointer', textDecoration: 'none' }}>
                 心理测评

@@ -861,20 +861,52 @@ export function EnterpriseSessionBar({
   onManageProfile?: () => void;
   onResetPassword?: () => void;
 }) {
+  const barRef = useRef<HTMLDivElement>(null);
   const displayName = profile ? (profile.realName || profile.username || '').trim() || '员工' : '';
   const isAdmin = profile?.role === 'admin';
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const syncHeight = () => {
+      const h = Math.round(el.getBoundingClientRect().height * 100) / 100;
+      if (h > 0) root.style.setProperty('--zj-session-bar-offset', `${h}px`);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', syncHeight);
+      return () => {
+        window.removeEventListener('resize', syncHeight);
+        root.style.removeProperty('--zj-session-bar-offset');
+      };
+    }
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--zj-session-bar-offset');
+    };
+  }, []);
+
   return (
-    <div className="zj-session-bar relative z-[60] bg-[var(--color-primary-deep)] text-white">
-      <div className="mx-auto flex h-9 max-w-[1360px] items-center justify-between gap-3 px-4 text-xs sm:px-10">
-        <div className="flex min-w-0 items-center gap-2 text-white/65">
+    <div
+      ref={barRef}
+      className="zj-session-bar sticky top-0 z-[60] w-full border-b border-white/10 bg-[var(--color-primary-deep)] pt-[env(safe-area-inset-top)] text-white"
+    >
+      <div className="mx-auto flex min-h-9 max-w-[1360px] items-center justify-between gap-2 px-4 py-1 text-xs sm:gap-3 sm:px-10">
+        <div className="flex min-w-0 items-center gap-1.5 text-white/65 sm:gap-2">
           <ShieldIcon className="shrink-0 text-white/55" size={14} />
-          <span className="truncate">{brand.companyName || brand.siteName} · 员工专属服务</span>
+          <span className="truncate">
+            {brand.companyName || brand.siteName}
+            <span className={profile ? 'hidden sm:inline' : 'inline'}> · 员工专属服务</span>
+          </span>
         </div>
         {profile ? (
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {isAdmin && adminHref ? (
               <a
-                className="rounded-full bg-white px-3 py-0.5 text-[11.5px] font-semibold text-[var(--color-primary-dark)] no-underline transition hover:bg-[var(--color-warm-base)]"
+                className="shrink-0 whitespace-nowrap rounded-full bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-[var(--color-primary-dark)] no-underline transition hover:bg-[var(--color-warm-base)] sm:px-3"
                 href={adminHref}
               >
                 管理后台
@@ -884,20 +916,20 @@ export function EnterpriseSessionBar({
               type="button"
               onClick={onManageProfile}
               title={isAdmin ? '当前账号：企业管理员' : '管理个人信息'}
-              className="flex min-w-0 items-center gap-2 rounded-full px-1.5 py-0.5 text-left transition hover:bg-white/10"
+              className="flex min-w-0 items-center gap-1.5 rounded-full px-1 py-0.5 text-left transition hover:bg-white/10 sm:gap-2 sm:px-1.5"
               disabled={!onManageProfile}
               style={{ cursor: onManageProfile ? 'pointer' : 'default' }}
             >
               <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-white/15 text-[11px] font-semibold">
                 {Array.from(displayName)[0]}
               </span>
-              <span className="max-w-[8em] truncate text-white/90 underline-offset-2 hover:underline">
+              <span className="max-w-[5.5em] truncate text-white/90 underline-offset-2 hover:underline sm:max-w-[8em]">
                 {displayName}
               </span>
             </button>
             {onResetPassword ? (
               <button
-                className="shrink-0 text-white/80 underline-offset-2 hover:underline"
+                className="shrink-0 whitespace-nowrap text-white/80 underline-offset-2 hover:underline"
                 type="button"
                 onClick={onResetPassword}
               >
@@ -905,7 +937,7 @@ export function EnterpriseSessionBar({
               </button>
             ) : null}
             <button
-              className="text-white/60 underline-offset-2 transition hover:text-white hover:underline"
+              className="shrink-0 whitespace-nowrap text-white/60 underline-offset-2 transition hover:text-white hover:underline"
               type="button"
               onClick={onLogout}
             >
@@ -913,10 +945,10 @@ export function EnterpriseSessionBar({
             </button>
           </div>
         ) : (
-          <div className="flex shrink-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <span className="hidden text-white/55 md:inline">登录后即可使用全部服务</span>
             <button
-              className="rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-[var(--color-primary-dark)] transition hover:bg-[var(--color-warm-base)]"
+              className="shrink-0 whitespace-nowrap rounded-full bg-white px-3.5 py-1 text-[12px] font-semibold text-[var(--color-primary-dark)] transition hover:bg-[var(--color-warm-base)]"
               type="button"
               onClick={onLogin}
             >

@@ -1218,8 +1218,7 @@ const OnboardingAssessment = ({
   return (
     <div className="gxa-onb-root" style={{
       minHeight: '100vh',
-      overflowX: 'hidden',
-      overflowY: 'visible',
+      overflowX: 'clip',
       background: `linear-gradient(180deg, ${warm} 0%, #FBF7F0 40%, #fff 100%)`,
       color: '#1A2846',
       fontFamily: '"Noto Sans SC", "PingFang SC", system-ui, sans-serif',
@@ -1401,7 +1400,7 @@ const OnbHeader = ({ primary, primaryDark, step, companyName, siteName, logoUrl,
     setLogoSrc(resolvedLogo);
   }, [resolvedLogo]);
   return (
-    <header style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 0, zIndex: 50 }}>
+    <header className="zj-sticky-header" style={{ background: '#fff', borderBottom: '1px solid #E8ECF3', position: 'sticky', top: 'var(--zj-session-bar-offset, 0px)', zIndex: 50 }}>
       <div className="gxa-onb-header-inner" style={{ maxWidth: 1360, margin: '0 auto', padding: '16px 40px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
         <a href={homeHref} className="gxa-onb-brand-link" style={{ display: 'flex', alignItems: 'center', gap: 14, textDecoration: 'none', color: 'inherit', minWidth: 0, flex: 1 }}>
           <img
@@ -2463,7 +2462,13 @@ const StepScale = ({
       const previous = root.style.scrollBehavior;
       root.style.scrollBehavior = 'auto';
       const rect = el.getBoundingClientRect();
-      window.scrollTo(0, Math.max(0, window.scrollY + rect.top - Math.max(80, (window.innerHeight - rect.height) / 2)));
+      const stickyHeaders = document.querySelectorAll('.zj-session-bar, .zj-sticky-header');
+      let stickyHeight = 0;
+      stickyHeaders.forEach((node) => {
+        stickyHeight += node.getBoundingClientRect().height;
+      });
+      const minClearance = Math.max(120, Math.ceil(stickyHeight) + 16);
+      window.scrollTo(0, Math.max(0, window.scrollY + rect.top - Math.max(minClearance, (window.innerHeight - rect.height) / 2)));
       root.style.scrollBehavior = previous;
     };
     const first = window.setTimeout(() => {
@@ -2676,7 +2681,7 @@ const StepScale = ({
               : '';
             const numberValidation = item?.validation || {};
             return (
-            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 96 }}>
+            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 96px)' }}>
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
                 <div style={{ width: 26, height: 26, borderRadius: '50%', background: primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
                   {i + 1}
