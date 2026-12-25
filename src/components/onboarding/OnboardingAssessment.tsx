@@ -279,12 +279,21 @@ const OnboardingAssessment = ({
   const allDone =
     activeScales.length > 0 &&
     activeScales.every((s) => s?.id && completedActiveIds.includes(String(s.id)));
+  const completedResultScales = React.useMemo(
+    () => activeScales.filter((s) => s?.id && completedActiveIds.includes(String(s.id))),
+    [activeScales, completedActiveIds],
+  );
+  const viewableResultScales = React.useMemo(() => {
+    if (allDone) return activeScales;
+    if (completedResultScales.length > 0) return completedResultScales;
+    return effectiveResultScale ? [effectiveResultScale] : activeScales;
+  }, [activeScales, allDone, completedResultScales, effectiveResultScale]);
   const resultPageIndex = React.useMemo(() => {
     const targetId = effectiveResultScale?.id || activeScaleId;
-    const idx = activeScales.findIndex((s) => s?.id === targetId);
+    const idx = viewableResultScales.findIndex((s) => s?.id === targetId);
     return idx >= 0 ? idx : 0;
-  }, [activeScales, activeScaleId, effectiveResultScale]);
-  const resultPageTotal = activeScales.length;
+  }, [activeScaleId, effectiveResultScale, viewableResultScales]);
+  const resultPageTotal = viewableResultScales.length;
   /** 提交当前量表后，是否还有未完成的量表（用于按钮文案与跳转） */
   const hasMoreScalesAfterSubmit = React.useMemo(() => {
     if (!activeScaleId || activeScales.length <= 1) return false;
@@ -343,8 +352,20 @@ const OnboardingAssessment = ({
       }
       if (snap.activeScaleId && !answering) setActiveScaleId(String(snap.activeScaleId));
     }
-    if (snap.resultsByScale && typeof snap.resultsByScale === 'object') {
-      setResultsByScale((current) => mergeResultsMap(current, snap.resultsByScale));
+    const submittedReportMap = {};
+    if (Array.isArray(snap.submittedReports)) {
+      snap.submittedReports.forEach((item) => {
+        const id = String(item?.assessmentId || '');
+        if (!id) return;
+        submittedReportMap[id] = item;
+      });
+    }
+    const mergedIncomingResults = mergeResultsMap(
+      submittedReportMap,
+      snap.resultsByScale && typeof snap.resultsByScale === 'object' ? snap.resultsByScale : {},
+    );
+    if (Object.keys(mergedIncomingResults).length > 0) {
+      setResultsByScale((current) => mergeResultsMap(current, mergedIncomingResults));
     }
     const reportIds = Array.isArray(snap.submittedReports)
       ? snap.submittedReports.map((item) => String(item?.assessmentId || '')).filter(Boolean)
@@ -852,17 +873,17 @@ const OnboardingAssessment = ({
   }, []);
 
   const goToResultPage = React.useCallback((direction) => {
-    if (!activeScales.length) return;
-    const currentIdx = activeScales.findIndex((s) => s?.id === activeScaleId);
+    if (!viewableResultScales.length) return;
+    const currentIdx = viewableResultScales.findIndex((s) => s?.id === activeScaleId);
     const base = currentIdx >= 0 ? currentIdx : 0;
     const nextIdx = direction === 'prev' ? base - 1 : base + 1;
-    if (nextIdx < 0 || nextIdx >= activeScales.length) return;
-    const next = activeScales[nextIdx];
+    if (nextIdx < 0 || nextIdx >= viewableResultScales.length) return;
+    const next = viewableResultScales[nextIdx];
     if (!next?.id) return;
     setActiveScaleId(next.id);
     setSubmitError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeScaleId, activeScales]);
+  }, [activeScaleId, viewableResultScales]);
 
   const buildAnswersForScale = React.useCallback((scale) => {
           // 重新作答时提交重答草稿里的答案，而不是上一次的答案
@@ -1240,6 +1261,7 @@ const OnboardingAssessment = ({
       {syncNotice ? (
         <div
           role="status"
+          className="gxa-onb-notice"
           style={{
             maxWidth: 1120,
             margin: '12px auto 0',
@@ -1348,7 +1370,7 @@ const OnboardingAssessment = ({
           <OnboardingReportView
             report={currentResult}
             scale={effectiveResultScale}
-            scales={allDone ? activeScales : (effectiveResultScale ? [effectiveResultScale] : activeScales)}
+            scales={viewableResultScales}
             resultsByScale={resultsByScale}
             completedCount={completedCount}
             totalEnterpriseScales={activeScales.length}
@@ -1364,14 +1386,14 @@ const OnboardingAssessment = ({
             hideLibrary={hideLibrary}
             submitError={submitError}
             resultPageIndex={resultPageIndex}
-            resultPageTotal={allDone ? resultPageTotal : 1}
-            onSelectScale={allDone && resultPageTotal > 1 ? (id) => {
+            resultPageTotal={resultPageTotal}
+            onSelectScale={resultPageTotal > 1 ? (id) => {
               setActiveScaleId(id);
               setSubmitError('');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             } : undefined}
-            onPrevResult={allDone && resultPageTotal > 1 ? () => goToResultPage('prev') : undefined}
-            onNextResult={allDone && resultPageTotal > 1 ? () => goToResultPage('next') : undefined}
+            onPrevResult={resultPageTotal > 1 ? () => goToResultPage('prev') : undefined}
+            onNextResult={resultPageTotal > 1 ? () => goToResultPage('next') : undefined}
             onDownload={handleDownloadReport}
             downloadState={downloadState}
             downloadScope={allDone && resultPageTotal > 1 ? 'all' : 'single'}
@@ -2026,7 +2048,7 @@ const StepScaleSelect = ({
         eyebrow="第 2 步 · 量表选择"
         title="选择要完成的量表"
         desc={scales.length > 1
-          ? '以下为本企业授权的测评量表。多张量表将连续作答：非最后一张点「继续作答」进入下一张，全部完成后再统一查看作答结果。'
+          ? '以下为本企业授权的测评量表，完成后即可查看结果；连续作答时点「继续作答」将自动进入下一张。'
           : '以下为本企业授权的测评量表。完成作答并提交后即可查看结果。'}
         meta={[`共 ${scales.length} 个量表`, `已完成 ${doneSet.size} 个`]}
         primary={primary}
@@ -2038,16 +2060,8 @@ const StepScaleSelect = ({
           background: `${primary}0C`, border: `1px solid ${primary}30`,
           color: '#0F2E5F', fontSize: 14, lineHeight: 1.7,
         }}>
-          全部量表已完成。你可以翻页查看各量表结果，或
+          全部量表已完成。你可以查看各量表结果，或
           <a href={homeHref} style={{ color: primary, marginLeft: 4, fontWeight: 600 }}>返回首页</a>。
-        </div>
-      ) : scales.length > 1 ? (
-        <div style={{
-          marginTop: 24, padding: '16px 18px', borderRadius: 8,
-          background: '#FBFAF7', border: '1px solid #E8ECF3',
-          color: '#4A5A78', fontSize: 14, lineHeight: 1.7,
-        }}>
-          作答结果将在全部 {scales.length} 张量表完成后统一展示。
         </div>
       ) : null}
 
@@ -2077,45 +2091,69 @@ const StepScaleSelect = ({
               }}
             >
               <div className="gxa-scale-select-copy" style={{ minWidth: 0, flex: 1 }}>
-                <div className="gxa-scale-select-heading" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                  <div style={{
-                    width: 28, height: 28, borderRadius: '50%',
-                    background: done ? primary : `${primary}12`,
-                    color: done ? '#fff' : primary,
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 13, fontWeight: 700, flexShrink: 0, marginTop: 2,
-                  }}>
-                    {done ? <Icon name="check" size={14}/> : index + 1}
-                  </div>
-                  <h3
-                    className="gxa-scale-select-name"
+                <div className="gxa-scale-select-heading" style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                  <div
+                    className="gxa-scale-select-index"
                     style={{
-                      margin: 0, fontSize: 18, fontWeight: 700, color: '#0F2E5F',
-                      fontFamily: '"Noto Serif SC", serif', letterSpacing: 0.5,
-                      lineHeight: 1.45, flex: '1 1 160px', minWidth: 0,
-                      wordBreak: 'break-word', overflowWrap: 'anywhere',
+                      width: 28, height: 28, borderRadius: '50%',
+                      background: done ? primary : `${primary}12`,
+                      color: done ? '#fff' : primary,
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 13, fontWeight: 700, flexShrink: 0, marginTop: 1,
                     }}
                   >
-                    {scale.name}
-                  </h3>
-                  {done || inProgress ? (
-                    <span style={{
-                      fontSize: 11, fontWeight: 600, color: primary,
-                      background: `${primary}12`, padding: '3px 8px', borderRadius: 999,
-                      flexShrink: 0,
-                    }}>
-                      {done ? '已完成' : '作答中'}
-                    </span>
-                  ) : null}
-                  {retaking ? (
-                    <span style={{
-                      fontSize: 11, fontWeight: 600, color: '#8F6510',
-                      background: '#E0A5281C', padding: '3px 8px', borderRadius: 999,
-                      flexShrink: 0,
-                    }}>
-                      重新作答中
-                    </span>
-                  ) : null}
+                    {done ? <Icon name="check" size={14}/> : index + 1}
+                  </div>
+                  <div
+                    className="gxa-scale-select-title-row"
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      minHeight: 28,
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '6px 10px',
+                    }}
+                  >
+                    <h3
+                      className="gxa-scale-select-name"
+                      style={{
+                        margin: 0, fontSize: 18, fontWeight: 700, color: '#0F2E5F',
+                        fontFamily: '"Noto Serif SC", serif', letterSpacing: 0.5,
+                        lineHeight: 1.45, maxWidth: '100%', minWidth: 0,
+                        wordBreak: 'break-word', overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {scale.name}
+                    </h3>
+                    {done || inProgress ? (
+                      <span
+                        className="gxa-scale-select-badge"
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                          fontSize: 11, fontWeight: 600, color: primary,
+                          background: `${primary}12`, padding: '3px 9px', borderRadius: 999,
+                          lineHeight: 1.4, flexShrink: 0, whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {done ? '已完成' : '作答中'}
+                      </span>
+                    ) : null}
+                    {retaking ? (
+                      <span
+                        className="gxa-scale-select-badge"
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                          fontSize: 11, fontWeight: 600, color: '#8F6510',
+                          background: '#E0A5281C', padding: '3px 9px', borderRadius: 999,
+                          lineHeight: 1.4, flexShrink: 0, whiteSpace: 'nowrap',
+                        }}
+                      >
+                        重新作答中
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 {scale.subtitle ? (
                   <div className="gxa-scale-select-sub" style={{ marginTop: 8, marginLeft: 38, fontSize: 13, color: '#4A5A78', lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
@@ -2136,13 +2174,14 @@ const StepScaleSelect = ({
                 </div>
               </div>
               <div className="gxa-scale-select-actions" style={{ display: 'flex', gap: 10, flexShrink: 0 }}>
-                {allDone && done ? (
+                {done ? (
                   <button
                     type="button"
                     onClick={() => onViewResult(scale.id)}
                     style={{
                       background: '#fff', color: primary, border: `1.5px solid ${primary}`,
                       padding: '11px 18px', borderRadius: 4, fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                      whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                     }}
                   >
                     查看结果
@@ -2155,6 +2194,7 @@ const StepScaleSelect = ({
                     background: done ? primaryDark : primary,
                     color: '#fff', border: 'none',
                     padding: '11px 18px', borderRadius: 4, fontSize: 14, fontWeight: 600, cursor: 'pointer',
+                    whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                   }}
                 >
                   {retaking ? '继续重答' : done ? '重新作答' : inProgress ? '继续作答' : '开始作答'}
@@ -2233,11 +2273,23 @@ const ScaleFollowUpField = ({ followUp, optionLabel = '', value, onChange }) => 
   );
 };
 
+/** 计算顶部固定导航 + 登录条占用的高度，供自动下滑和漏题定位避让吸顶栏 */
+function getOnboardingStickyOffset() {
+  if (typeof document === 'undefined') return 140;
+  const stickyNodes = document.querySelectorAll('.zj-session-bar, .zj-sticky-header');
+  let total = 0;
+  stickyNodes.forEach((node) => {
+    const rect = node.getBoundingClientRect();
+    if (rect.height > 0) total += rect.height;
+  });
+  return Math.max(88, Math.ceil(total) + 14);
+}
+
 /** 选项不多时按钮排开，便于手机上点选；更多选项用下拉框（与 EAP 端一致） */
 const MAX_INLINE_DEMOGRAPHIC_OPTIONS = 6;
 
 /** 量表的人口学题（单选 / 多选 / 填空 / 数字 / 日期）；已填写但不合规时给出提示 */
-const ScaleDemographicField = ({ question, value, primary, onChange }) => {
+const ScaleDemographicField = ({ question, index, value, primary, missing = false, focused = false, onAdvance, onChange }) => {
   const labelId = `onb-demographic-${question.id}`;
   const issue = demographicValueIssue(question, value);
   const options = Array.isArray(question.options) ? question.options : [];
@@ -2273,7 +2325,9 @@ const ScaleDemographicField = ({ question, value, primary, onChange }) => {
               onClick={() => {
                 if (!multiple) {
                   // 选填题再点一次可取消
-                  onChange(selected && !question.required ? undefined : option.value);
+                  const nextValue = selected && !question.required ? undefined : option.value;
+                  onChange(nextValue);
+                  if (nextValue !== undefined) onAdvance?.();
                   return;
                 }
                 // 按选项原顺序保存已选项
@@ -2382,7 +2436,18 @@ const ScaleDemographicField = ({ question, value, primary, onChange }) => {
   }
 
   return (
-    <div className="gxa-scale-question" style={{ padding: '18px 16px 20px', background: '#FBFAF7', borderRadius: 6 }}>
+    <div
+      data-onb-demographic={index}
+      className="gxa-scale-question"
+      style={{
+        padding: '18px 16px 20px',
+        background: missing ? '#FFF8F7' : '#FBFAF7',
+        border: missing ? `1.5px solid ${focused ? '#D1433F' : '#F0B6B1'}` : '1.5px solid transparent',
+        borderRadius: 6,
+        scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 156px)',
+        transition: 'background .2s, border-color .2s',
+      }}
+    >
       <div style={{ marginBottom: 12 }}>
         <div id={labelId} className="gxa-scale-question-text" style={{ fontSize: 15, color: '#0F2E5F', lineHeight: 1.7, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
           {question.text}
@@ -2394,6 +2459,11 @@ const ScaleDemographicField = ({ question, value, primary, onChange }) => {
           {multiple ? (
             <span style={{ display: 'inline-block', marginLeft: 8, padding: '0 8px', borderRadius: 10, background: `${primary}14`, color: primary, fontSize: 12, fontWeight: 600, lineHeight: '20px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
               多选
+            </span>
+          ) : null}
+          {missing ? (
+            <span style={{ display: 'inline-block', marginLeft: 8, padding: '1px 8px', borderRadius: 999, background: '#FDE8E6', color: '#B42318', fontSize: 11.5, fontWeight: 600, lineHeight: '18px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+              {issue ? '请检查' : '未填写'}
             </span>
           ) : null}
         </div>
@@ -2512,6 +2582,239 @@ const StepScale = ({
     : answered >= demoTotal;
   const setAns = (item, i, v) => setScaleAnswer(scaleId, answerKey(item, i), v);
 
+  const missingQuestions = React.useMemo(() => {
+    const items = Array.isArray(scale?.items) ? scale.items : [];
+    const list = [];
+    items.forEach((item, i) => {
+      if (scale?.scale === 'dynamic' && !isOnboardingQuestionRequired(item)) return;
+      const key = scale?.scale === 'dynamic' && item?.id != null ? item.id : i;
+      const val = answers[key];
+      const ok = scale?.scale === 'dynamic' && item && typeof item === 'object'
+        ? isDynamicQuestionAnswered(item, val)
+        : (val != null && val !== '');
+      if (ok) return;
+      let reason = '未作答';
+      if (scale?.scale === 'dynamic' && item && typeof item === 'object') {
+        const issue = describeDynamicAnswerIssue(item, val);
+        if (issue) {
+          reason = issue;
+        } else if (getOnboardingQuestionInputType(item) === 'choice' && onboardingChoiceEntries(val).length > 0) {
+          reason = '请补充所选选项的必填说明';
+        }
+      }
+      list.push({ index: i, number: i + 1, reason });
+    });
+    return list;
+  }, [answers, scale]);
+
+  const missingQuestionMap = React.useMemo(() => {
+    const map = {};
+    missingQuestions.forEach((entry) => { map[entry.index] = entry; });
+    return map;
+  }, [missingQuestions]);
+
+  const missingDemographics = React.useMemo(() => {
+    const list = [];
+    demographicQuestions.forEach((question, idx) => {
+      const val = demographicValues[question.id];
+      const empty = isDemographicValueEmpty(val);
+      const issue = empty ? '' : demographicValueIssue(question, val);
+      if ((question.required && empty) || issue) {
+        list.push({ index: idx, id: question.id, text: question.text, reason: issue || '未填写' });
+      }
+    });
+    return list;
+  }, [demographicQuestions, demographicValues]);
+
+  const missingDemographicMap = React.useMemo(() => {
+    const map = {};
+    missingDemographics.forEach((entry) => { map[entry.id] = entry; });
+    return map;
+  }, [missingDemographics]);
+
+  const [showMissingMarks, setShowMissingMarks] = React.useState(false);
+  const [showMissingDemographics, setShowMissingDemographics] = React.useState(false);
+  const [focusedMissingIndex, setFocusedMissingIndex] = React.useState(null);
+  const [focusedMissingDemoIndex, setFocusedMissingDemoIndex] = React.useState(null);
+  const [blockedNotice, setBlockedNotice] = React.useState('');
+  const [toastTop, setToastTop] = React.useState(120);
+
+  const autoScrollTimerRef = React.useRef(null);
+  const cancelAutoScroll = React.useCallback(() => {
+    if (autoScrollTimerRef.current != null) {
+      window.clearTimeout(autoScrollTimerRef.current);
+      autoScrollTimerRef.current = null;
+    }
+  }, []);
+  React.useEffect(() => () => cancelAutoScroll(), [cancelAutoScroll]);
+
+  const scrollToElementWithOffset = React.useCallback((el, { onlyDown = false } = {}) => {
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const stickyOffset = getOnboardingStickyOffset();
+    const targetTop = Math.max(0, window.scrollY + rect.top - stickyOffset);
+    if (onlyDown && targetTop <= window.scrollY + 6) return;
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({
+      top: targetTop,
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    });
+  }, []);
+
+  const revealActionsIfBelowFold = React.useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const actionsEl = document.querySelector('[data-onb-step-actions="true"]');
+    if (!actionsEl) return;
+    const rect = actionsEl.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 16) {
+      const targetTop = Math.max(0, window.scrollY + (rect.bottom - window.innerHeight) + 24);
+      const reducedMotion = typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({
+        top: targetTop,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, []);
+
+  const scheduleAutoScrollToQuestion = React.useCallback((currentIndex) => {
+    if (typeof window === 'undefined') return;
+    cancelAutoScroll();
+    const totalItems = Array.isArray(scale?.items) ? scale.items.length : 0;
+    autoScrollTimerRef.current = window.setTimeout(() => {
+      autoScrollTimerRef.current = null;
+      if (currentIndex + 1 < totalItems) {
+        const nextEl = document.querySelector(`[data-onb-question="${currentIndex + 1}"]`);
+        if (nextEl) scrollToElementWithOffset(nextEl, { onlyDown: true });
+        return;
+      }
+      revealActionsIfBelowFold();
+    }, 160);
+  }, [cancelAutoScroll, revealActionsIfBelowFold, scale?.items, scrollToElementWithOffset]);
+
+  const scheduleAutoScrollToDemographic = React.useCallback((currentIndex) => {
+    if (typeof window === 'undefined') return;
+    cancelAutoScroll();
+    const totalDemo = demographicQuestions.length;
+    autoScrollTimerRef.current = window.setTimeout(() => {
+      autoScrollTimerRef.current = null;
+      if (currentIndex + 1 < totalDemo) {
+        const nextEl = document.querySelector(`[data-onb-demographic="${currentIndex + 1}"]`);
+        if (nextEl) scrollToElementWithOffset(nextEl, { onlyDown: true });
+        return;
+      }
+      revealActionsIfBelowFold();
+    }, 160);
+  }, [cancelAutoScroll, demographicQuestions.length, revealActionsIfBelowFold, scrollToElementWithOffset]);
+
+  React.useEffect(() => {
+    if (missingQuestions.length === 0) {
+      setShowMissingMarks(false);
+      setFocusedMissingIndex(null);
+      if (!showDemographics) setBlockedNotice('');
+    }
+  }, [missingQuestions.length, showDemographics]);
+
+  React.useEffect(() => {
+    if (missingDemographics.length === 0) {
+      setShowMissingDemographics(false);
+      setFocusedMissingDemoIndex(null);
+      if (showDemographics) setBlockedNotice('');
+    }
+  }, [missingDemographics.length, showDemographics]);
+
+  React.useEffect(() => {
+    if (!blockedNotice) return undefined;
+    const timer = window.setTimeout(() => setBlockedNotice(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [blockedNotice]);
+
+  React.useEffect(() => {
+    if (focusedMissingIndex == null) return undefined;
+    const timer = window.setTimeout(() => setFocusedMissingIndex(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusedMissingIndex]);
+
+  React.useEffect(() => {
+    if (focusedMissingDemoIndex == null) return undefined;
+    const timer = window.setTimeout(() => setFocusedMissingDemoIndex(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [focusedMissingDemoIndex]);
+
+  const blockedActionLabel = retake
+    ? '提交'
+    : (String(nextLabel || '').includes('继续作答') ? '继续作答' : '提交');
+
+  const showTopBlockedNotice = React.useCallback((message) => {
+    setToastTop(Math.max(76, getOnboardingStickyOffset() - 4));
+    setBlockedNotice(message);
+  }, []);
+
+  const jumpToMissingQuestion = React.useCallback((targetIndex) => {
+    cancelAutoScroll();
+    setFocusedMissingIndex(targetIndex);
+    const el = document.querySelector(`[data-onb-question="${targetIndex}"]`);
+    if (el) scrollToElementWithOffset(el, { onlyDown: false });
+  }, [cancelAutoScroll, scrollToElementWithOffset]);
+
+  const jumpToMissingDemographic = React.useCallback((targetIndex) => {
+    cancelAutoScroll();
+    setFocusedMissingDemoIndex(targetIndex);
+    const el = document.querySelector(`[data-onb-demographic="${targetIndex}"]`);
+    if (el) scrollToElementWithOffset(el, { onlyDown: false });
+  }, [cancelAutoScroll, scrollToElementWithOffset]);
+
+  const handleBlockedQuestionNext = React.useCallback(() => {
+    cancelAutoScroll();
+    if (missingQuestions.length === 0) {
+      if (hasDemographics && !demographicsComplete) {
+        setShowMissingDemographics(true);
+        showTopBlockedNotice(`请先补全答题前的基本信息，再${blockedActionLabel}`);
+        goToPhase('demographics');
+      }
+      return;
+    }
+    setShowMissingMarks(true);
+    let message = '';
+    if (missingQuestions.length === 1) {
+      const only = missingQuestions[0];
+      message = only.reason === '未作答'
+        ? `第 ${only.number} 题未作答，暂不能${blockedActionLabel}`
+        : `第 ${only.number} 题未填写完整（${only.reason}），暂不能${blockedActionLabel}`;
+    } else if (missingQuestions.length <= 5) {
+      const nums = missingQuestions.map((item) => item.number).join('、');
+      const allPlain = missingQuestions.every((item) => item.reason === '未作答');
+      message = `第 ${nums} 题${allPlain ? '未作答' : '未完成'}，暂不能${blockedActionLabel}`;
+    } else {
+      const head = missingQuestions.slice(0, 5).map((item) => item.number).join('、');
+      message = `第 ${head} 题等共 ${missingQuestions.length} 题未完成，暂不能${blockedActionLabel}`;
+    }
+    showTopBlockedNotice(message);
+    jumpToMissingQuestion(missingQuestions[0].index);
+  }, [
+    blockedActionLabel,
+    cancelAutoScroll,
+    demographicsComplete,
+    hasDemographics,
+    jumpToMissingQuestion,
+    missingQuestions,
+    showTopBlockedNotice,
+  ]);
+
+  const handleBlockedDemographicsNext = React.useCallback(() => {
+    cancelAutoScroll();
+    if (missingDemographics.length === 0) return;
+    setShowMissingDemographics(true);
+    const first = missingDemographics[0];
+    const firstLabel = String(first.text || '').replace(/[？?：:\s]+$/u, '');
+    const message = missingDemographics.length === 1
+      ? `请先完成「${firstLabel}」后再开始答题`
+      : `请先完成「${firstLabel}」等 ${missingDemographics.length} 项基本信息后再开始答题`;
+    showTopBlockedNotice(message);
+    jumpToMissingDemographic(first.index);
+  }, [cancelAutoScroll, jumpToMissingDemographic, missingDemographics, showTopBlockedNotice]);
+
   if (!scale) {
     return (
       <div style={{ maxWidth: 900, margin: '0 auto', padding: 40, textAlign: 'center', color: '#8B96A8' }}>
@@ -2562,6 +2865,55 @@ const StepScale = ({
       {submitError}
     </div>
   ) : null;
+  const blockedToast = blockedNotice ? (
+    <div
+      role="alert"
+      aria-live="assertive"
+      className="gxa-onb-blocked-toast"
+      style={{
+        position: 'fixed',
+        top: toastTop,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        zIndex: 65,
+        width: 'min(calc(100vw - 24px), 560px)',
+        background: '#FFF6F4',
+        border: '1px solid #EFA8A2',
+        borderRadius: 8,
+        padding: '10px 14px',
+        boxShadow: '0 10px 28px rgba(15, 46, 95, 0.14)',
+        color: '#8A2F2A',
+        fontSize: 13.5,
+        fontWeight: 500,
+        lineHeight: 1.55,
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'space-between',
+        gap: 10,
+        boxSizing: 'border-box',
+      }}
+    >
+      <span style={{ minWidth: 0, flex: 1, wordBreak: 'break-word' }}>{blockedNotice}</span>
+      <button
+        type="button"
+        onClick={() => setBlockedNotice('')}
+        aria-label="关闭提示"
+        style={{
+          background: 'transparent',
+          border: 'none',
+          color: '#8A2F2A',
+          fontSize: 16,
+          lineHeight: 1,
+          padding: '2px 4px',
+          cursor: 'pointer',
+          flexShrink: 0,
+          opacity: 0.75,
+        }}
+      >
+        ×
+      </button>
+    </div>
+  ) : null;
 
   if (showDemographics) {
     const missingRequired = demographicQuestions.filter(
@@ -2569,6 +2921,7 @@ const StepScale = ({
     ).length;
     return (
       <div style={{ maxWidth: 900, margin: '0 auto' }}>
+        {blockedToast}
         {progressBar}
         {intro}
         <div className="gxa-scale-card" style={cardStyle}>
@@ -2585,12 +2938,16 @@ const StepScale = ({
             开始答题前，请先填写以下基本信息，用于生成更准确的报告。
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {demographicQuestions.map((question) => (
+            {demographicQuestions.map((question, idx) => (
               <ScaleDemographicField
                 key={question.id}
+                index={idx}
                 question={question}
                 value={demographicValues[question.id]}
                 primary={primary}
+                missing={showMissingDemographics && Boolean(missingDemographicMap[question.id])}
+                focused={focusedMissingDemoIndex === idx}
+                onAdvance={() => scheduleAutoScrollToDemographic(idx)}
                 onChange={(value) => setDemographic(question.id, value)}
               />
             ))}
@@ -2604,7 +2961,8 @@ const StepScale = ({
 
         <StepActions
           onBack={onBack}
-          onNext={() => goToPhase('questions')}
+          onNext={() => { setBlockedNotice(''); goToPhase('questions'); }}
+          onBlockedNext={handleBlockedDemographicsNext}
           nextDisabled={!demographicsComplete}
           primary={primary}
           backLabel="暂存并返回"
@@ -2620,6 +2978,7 @@ const StepScale = ({
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto' }}>
+      {blockedToast}
       {progressBar}
       {intro}
 
@@ -2690,10 +3049,49 @@ const StepScale = ({
               ? selected.text
               : '';
             const numberValidation = item?.validation || {};
+            const missingInfo = showMissingMarks ? missingQuestionMap[i] : null;
+            const isMissingHighlighted = Boolean(missingInfo);
+            const isFocusedMissing = focusedMissingIndex === i;
+            const missingTag = isMissingHighlighted ? (
+              <span style={{
+                display: 'inline-block',
+                marginLeft: 8,
+                padding: '1px 8px',
+                borderRadius: 999,
+                background: '#FDE8E6',
+                color: '#B42318',
+                fontSize: 11.5,
+                fontWeight: 600,
+                lineHeight: '18px',
+                verticalAlign: 'middle',
+                whiteSpace: 'nowrap',
+              }}>
+                {missingInfo.reason === '未作答' ? '未作答' : '请补全'}
+              </span>
+            ) : null;
+            const missingDetailHint = isMissingHighlighted && missingInfo.reason !== '未作答' && !answerIssue ? (
+              <div className="gxa-scale-hint" role="alert" style={{ marginTop: 10, paddingLeft: 38, fontSize: 12, color: '#B42318', lineHeight: 1.6 }}>
+                {missingInfo.reason}
+              </div>
+            ) : null;
             return (
-            <div key={item?.id || i} data-onb-question={i} className="gxa-scale-question" style={{ padding: '20px 16px 24px', background: '#FBFAF7', borderRadius: 6, scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 156px)' }}>
+            <div
+              key={item?.id || i}
+              data-onb-question={i}
+              className="gxa-scale-question"
+              style={{
+                padding: '20px 16px 24px',
+                background: isMissingHighlighted ? '#FFF8F7' : '#FBFAF7',
+                border: isMissingHighlighted
+                  ? `1.5px solid ${isFocusedMissing ? '#D1433F' : '#F0B6B1'}`
+                  : '1.5px solid transparent',
+                borderRadius: 6,
+                scrollMarginTop: 'calc(var(--zj-session-bar-offset, 0px) + 156px)',
+                transition: 'background .2s, border-color .2s',
+              }}
+            >
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
-                <div style={{ width: 26, height: 26, borderRadius: '50%', background: primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+                <div style={{ width: 26, height: 26, borderRadius: '50%', background: isMissingHighlighted ? '#C8232C' : primary, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0, transition: 'background .2s' }}>
                   {i + 1}
                 </div>
                 {isDynamic ? (
@@ -2707,11 +3105,18 @@ const StepScale = ({
                     {!isOnboardingQuestionRequired(item) ? (
                       <span style={{ marginLeft: 8, fontSize: 12, fontWeight: 400, color: '#8B96A8', whiteSpace: 'nowrap' }}>选填</span>
                     ) : null}
+                    {missingTag}
                   </div>
                 ) : scale.scale === 'binary' ? (
-                  <div className="gxa-scale-question-text" style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#0F2E5F', lineHeight: 1.7 }}>请选择更符合你的选项</div>
+                  <div className="gxa-scale-question-text" style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#0F2E5F', lineHeight: 1.7 }}>
+                    请选择更符合你的选项
+                    {missingTag}
+                  </div>
                 ) : (
-                  <div className="gxa-scale-question-text" style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#0F2E5F', lineHeight: 1.7, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{item}</div>
+                  <div className="gxa-scale-question-text" style={{ flex: 1, minWidth: 0, fontSize: 15, color: '#0F2E5F', lineHeight: 1.7, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+                    {item}
+                    {missingTag}
+                  </div>
                 )}
               </div>
 
@@ -2809,6 +3214,7 @@ const StepScale = ({
                               return;
                             }
                             setAns(item, i, optId);
+                            scheduleAutoScrollToQuestion(i);
                           }}
                           style={listLayout ? {
                             display: 'flex', alignItems: 'flex-start', gap: 10,
@@ -2877,11 +3283,12 @@ const StepScale = ({
                     />
                   ) : null}
                   {issueHint}
+                  {missingDetailHint}
                 </>
               ) : scale.scale === 'binary' ? (
                 <div className="gxa-scale-options-binary" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   {[item.a, item.b].map((opt, oi) => (
-                    <button key={oi} type="button" onClick={() => setAns(item, i, oi)} style={{
+                    <button key={oi} type="button" onClick={() => { setAns(item, i, oi); scheduleAutoScrollToQuestion(i); }} style={{
                       padding: '18px 20px', textAlign: 'left',
                       background: selected === oi ? `${primary}12` : '#fff',
                       border: selected === oi ? `1.5px solid ${primary}` : '1.5px solid #E8ECF3',
@@ -2911,7 +3318,7 @@ const StepScale = ({
                   style={{ display: 'grid', gridTemplateColumns: `repeat(${scale.scaleLabels.length}, minmax(0, 1fr))`, gap: 8, paddingLeft: 38 }}
                 >
                   {scale.scaleLabels.map((lbl, li) => (
-                    <button key={li} type="button" onClick={() => setAns(item, i, li)} style={{
+                    <button key={li} type="button" onClick={() => { setAns(item, i, li); scheduleAutoScrollToQuestion(i); }} style={{
                       padding: '12px 8px', textAlign: 'center',
                       background: selected === li ? primary : '#fff',
                       color: selected === li ? '#fff' : '#4A5A78',
@@ -2937,6 +3344,53 @@ const StepScale = ({
           <Icon name="check" size={14} color={primary}/>
           每道题作答后自动暂存在本机 · 已答 {answered} / {demoTotal} 题
         </div>
+        {showMissingMarks && missingQuestions.length > 0 ? (
+          <div
+            role="alert"
+            className="gxa-scale-missing-bar"
+            style={{
+              marginTop: 12,
+              padding: '12px 14px',
+              background: '#FFF6F4',
+              border: '1px solid #F3C6C2',
+              borderRadius: 6,
+              color: '#8A2F2A',
+              fontSize: 13,
+              lineHeight: 1.65,
+            }}
+          >
+            <div>
+              还有 <strong>{missingQuestions.length}</strong> 题未完成，暂不能{blockedActionLabel}（点击题号定位）：
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {missingQuestions.slice(0, 10).map((entry) => (
+                <button
+                  key={entry.index}
+                  type="button"
+                  onClick={() => jumpToMissingQuestion(entry.index)}
+                  style={{
+                    background: '#fff',
+                    color: '#B42318',
+                    border: '1px solid #F0B6B1',
+                    borderRadius: 999,
+                    padding: '3px 10px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    lineHeight: 1.5,
+                  }}
+                >
+                  第 {entry.number} 题
+                </button>
+              ))}
+              {missingQuestions.length > 10 ? (
+                <span style={{ fontSize: 12, color: '#8A2F2A', alignSelf: 'center', paddingLeft: 2 }}>
+                  等共 {missingQuestions.length} 题
+                </span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         {submitErrorBox}
       </div>
 
@@ -2945,12 +3399,16 @@ const StepScale = ({
         onNext={() => {
           // 基本信息不完整（如量表后来新增了必填项）时先回去补填，不提交
           if (hasDemographics && !demographicsComplete) {
+            setShowMissingDemographics(true);
             goToPhase('demographics');
             return;
           }
+          setBlockedNotice('');
           onSubmit();
         }}
+        onBlockedNext={submitting ? undefined : handleBlockedQuestionNext}
         nextDisabled={!isComplete || submitting}
+        nextHardDisabled={submitting}
         primary={primary}
         backLabel="暂存并返回"
         nextLabel={submitting ? '提交中…' : nextLabel}
@@ -2980,22 +3438,55 @@ const StepIntro = ({ eyebrow, title, desc, meta, primary }) => (
   </div>
 );
 
-const StepActions = ({ onBack, onNext, nextDisabled, primary, backLabel = '上一步', nextLabel = '下一步 →' }) => (
-  <div className="gxa-step-actions" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 32, gap: 16 }}>
-    <button onClick={onBack} style={{
-      background: 'transparent', color: '#4A5A78', border: '1px solid #D0D6E0',
-      padding: '14px 26px', borderRadius: 4, fontSize: 14, cursor: 'pointer',
-      display: 'flex', alignItems: 'center', gap: 8,
-    }}>← {backLabel}</button>
-    <button onClick={onNext} disabled={nextDisabled} style={{
-      background: nextDisabled ? '#D0D6E0' : primary, color: '#fff', border: 'none',
-      padding: '14px 32px', borderRadius: 4, fontSize: 15, cursor: nextDisabled ? 'not-allowed' : 'pointer',
-      fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8,
-      boxShadow: nextDisabled ? 'none' : `0 8px 20px -8px ${primary}66`,
-      transition: 'all .2s',
-    }}>{nextLabel}</button>
-  </div>
-);
+const StepActions = ({
+  onBack,
+  onNext,
+  onBlockedNext,
+  nextDisabled,
+  nextHardDisabled = false,
+  primary,
+  backLabel = '上一步',
+  nextLabel = '下一步 →',
+}) => {
+  const visuallyDisabled = Boolean(nextDisabled || nextHardDisabled);
+  const interactiveWhileDisabled = Boolean(nextDisabled && !nextHardDisabled && typeof onBlockedNext === 'function');
+  return (
+    <div
+      data-onb-step-actions="true"
+      className="gxa-step-actions"
+      style={{ display: 'flex', justifyContent: 'space-between', marginTop: 32, gap: 16 }}
+    >
+      <button type="button" onClick={onBack} style={{
+        background: 'transparent', color: '#4A5A78', border: '1px solid #D0D6E0',
+        padding: '14px 26px', borderRadius: 4, fontSize: 14, cursor: 'pointer',
+        display: 'flex', alignItems: 'center', gap: 8,
+      }}>← {backLabel}</button>
+      <button
+        type="button"
+        onClick={() => {
+          if (nextHardDisabled) return;
+          if (nextDisabled) {
+            onBlockedNext?.();
+            return;
+          }
+          onNext?.();
+        }}
+        disabled={nextHardDisabled || (Boolean(nextDisabled) && !interactiveWhileDisabled)}
+        aria-disabled={visuallyDisabled || undefined}
+        style={{
+          background: visuallyDisabled ? '#D0D6E0' : primary, color: '#fff', border: 'none',
+          padding: '14px 32px', borderRadius: 4, fontSize: 15,
+          cursor: nextHardDisabled ? 'not-allowed' : (interactiveWhileDisabled ? 'pointer' : (visuallyDisabled ? 'not-allowed' : 'pointer')),
+          fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8,
+          boxShadow: visuallyDisabled ? 'none' : `0 8px 20px -8px ${primary}66`,
+          transition: 'all .2s',
+        }}
+      >
+        {nextLabel}
+      </button>
+    </div>
+  );
+};
 
 const FormGroupTitle = ({ children, primary, icon, style = {} }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 20, ...style }}>
