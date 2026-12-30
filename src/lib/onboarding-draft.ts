@@ -7,7 +7,11 @@
  *
  * 所有 key 都带账号隔离后的 scope（见 enterprise-onboarding-progress.ts 的 onboardingStorageScope）。
  */
-import { isDynamicQuestionAnswered } from "@/lib/onboarding-answers";
+import {
+  getVisibleOnboardingQuestions,
+  isDynamicQuestionAnswered,
+  type OnboardingDynamicQuestion,
+} from "@/lib/onboarding-answers";
 
 export type AnswerMap = Record<string, unknown>;
 export type AnswersByScale = Record<string, AnswerMap>;
@@ -91,20 +95,32 @@ function isAnswered(scale: DraftScale, answers: AnswerMap, item: unknown, index:
   return value != null && value !== "";
 }
 
-/** 与作答页一致的“已答 / 总题数”（动态量表按当前题目定义校验，旧版本留下的无效选项不算已答）。 */
-export function countAnsweredItems(scale: DraftScale, answers: AnswerMap | undefined | null) {
+function visibleItemsOf(scale: DraftScale, answers: AnswerMap): unknown[] {
   const items = Array.isArray(scale?.items) ? scale.items : [];
+  if (scale?.scale !== "dynamic") return items;
+  return getVisibleOnboardingQuestions(items as OnboardingDynamicQuestion[], answers);
+}
+
+/** 与作答页一致的“已答 / 总题数”（动态量表按当前题目定义及显隐规则校验，旧版本留下的无效选项不算已答）。 */
+export function countAnsweredItems(scale: DraftScale, answers: AnswerMap | undefined | null) {
+  const rawItems = Array.isArray(scale?.items) ? scale.items : [];
   const map = answers && typeof answers === "object" ? answers : {};
-  const answered = items.filter((item, index) => isAnswered(scale, map, item, index)).length;
-  const total = Math.max(Number(scale?.demoTotal) || items.length || 0, 1);
+  const visible = visibleItemsOf(scale, map);
+  const answered = visible.filter((item, index) => isAnswered(scale, map, item, index)).length;
+  const hasConditional = scale?.scale === "dynamic" && rawItems.some(
+    (item) => Boolean(item && typeof item === "object" && (item as OnboardingDynamicQuestion).visibleWhen),
+  );
+  const total = hasConditional
+    ? Math.max(visible.length, 1)
+    : Math.max(Number(scale?.demoTotal) || rawItems.length || 0, 1);
   return { answered, total };
 }
 
-/** 第一道未答题的下标；全部答完返回 -1。 */
+/** 第一道可见未答题的下标（与作答页可见题序号一致）；全部答完返回 -1。 */
 export function firstUnansweredIndex(scale: DraftScale, answers: AnswerMap | undefined | null) {
-  const items = Array.isArray(scale?.items) ? scale.items : [];
   const map = answers && typeof answers === "object" ? answers : {};
-  return items.findIndex((item, index) => !isAnswered(scale, map, item, index));
+  const visible = visibleItemsOf(scale, map);
+  return visible.findIndex((item, index) => !isAnswered(scale, map, item, index));
 }
 
 // ==================== 本机与云端合并 ====================

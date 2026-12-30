@@ -56,8 +56,28 @@ export interface EnterpriseOptionFollowUp {
   validation?: EnterpriseQuestionValidation;
 }
 
+/** 选项多追问中的单个追问字段。 */
+export interface EnterpriseOptionFollowUpField extends EnterpriseOptionFollowUp {
+  id: string;
+}
+
+export type EnterpriseOptionFollowUpAggregate = "sum";
+
+/** 题目条件显隐规则：当引用的前置选择题未答或未命中条件时隐藏并跳过本题。 */
+export interface EnterpriseQuestionVisibilityRule {
+  questionId: string;
+  operator: "in" | "not_in";
+  optionIds: string[];
+}
+
 /** 选择题单个选项的作答：无追问的选项为选项 ID，有追问的选项带上填写内容。 */
-export type EnterpriseChoiceAnswer = string | { optionId: string; followUp?: string | number };
+export type EnterpriseChoiceAnswer =
+  | string
+  | {
+      optionId: string;
+      followUp?: string | number;
+      followUps?: Record<string, string | number>;
+    };
 
 export type EnterpriseAnswerValue =
   | EnterpriseChoiceAnswer
@@ -122,11 +142,14 @@ export interface EnterpriseAssessmentPayload extends SiteBranding {
       completedScore?: number;
       emptyScore?: number;
       validation?: EnterpriseQuestionValidation;
+      visibleWhen?: EnterpriseQuestionVisibilityRule;
       options: Array<{
         id: string;
         text: string;
         value?: number;
         followUp?: EnterpriseOptionFollowUp;
+        followUps?: EnterpriseOptionFollowUpField[];
+        followUpAggregate?: EnterpriseOptionFollowUpAggregate;
       }>;
     }>;
   }>;
@@ -437,6 +460,7 @@ export function toOnboardingScales(payload: EnterpriseAssessmentPayload) {
         completedScore: question.completedScore,
         emptyScore: question.emptyScore,
         validation: question.validation,
+        ...(question.visibleWhen ? { visibleWhen: question.visibleWhen } : {}),
         options: (Array.isArray(question.options) ? question.options : []).map((option) => ({
           ...option,
           label: option.text,

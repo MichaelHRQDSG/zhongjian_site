@@ -12,6 +12,7 @@ export type VisualTone = "good" | "mild" | "moderate" | "severe" | "neutral";
 export interface VisualRangeInput {
   min: number | null;
   max: number | null;
+  componentScore?: number | null;
   level: string;
 }
 
@@ -282,18 +283,26 @@ function indexTone(index: number, total: number): VisualTone {
   return "severe";
 }
 
-/** 区间按分数从低到高排列；色调优先看等级文案，其次按位置由绿到红。 */
+/** 区间按分数从低到高排列；若全部区间启用成分分值（componentScore），按成分分轴生成色带；色调优先看等级文案，其次按位置由绿到红。 */
 export function bandsFromRanges(
   ranges: ReadonlyArray<VisualRangeInput> | null | undefined,
 ): VisualBand[] {
+  const rawList = (ranges ?? []).filter(
+    (range) => finite(range?.min) !== null && finite(range?.max) !== null,
+  );
+  const useComponentAxis =
+    rawList.length > 0 && rawList.every((range) => finite(range?.componentScore) !== null);
+
   const valid: Array<{ min: number; max: number; level: string }> = [];
-  for (const range of ranges ?? []) {
-    const min = finite(range?.min);
-    const max = finite(range?.max);
-    if (min === null || max === null) {
-      continue;
+  for (const range of rawList) {
+    if (useComponentAxis) {
+      const cs = finite(range.componentScore)!;
+      valid.push({ min: cs, max: cs, level: String(range.level ?? "") });
+    } else {
+      const min = finite(range.min)!;
+      const max = finite(range.max)!;
+      valid.push({ min: Math.min(min, max), max: Math.max(min, max), level: String(range.level ?? "") });
     }
-    valid.push({ min: Math.min(min, max), max: Math.max(min, max), level: String(range.level ?? "") });
   }
   valid.sort((left, right) => left.min - right.min || left.max - right.max);
   return valid.map((band, index) => ({

@@ -856,6 +856,10 @@ img {
     margin-left: 0 !important;
   }
 
+  .gxa-scale-multi-followup-grid {
+    grid-template-columns: 1fr !important;
+  }
+
   .gxa-scale-input input,
   .gxa-scale-input select,
   .gxa-scale-followup input {
