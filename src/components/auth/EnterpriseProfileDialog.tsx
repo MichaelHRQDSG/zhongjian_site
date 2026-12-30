@@ -3,11 +3,17 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { readEnterpriseAccountId, readEnterpriseToken } from '@/lib/enterprise-auth';
-import { getBrowserAssessmentApiBaseUrl } from '@/lib/enterprise-assessments';
+import { getBrowserAssessmentApiBaseUrl, normalizeEmployeeInfoFieldConfigs } from '@/lib/enterprise-assessments';
 import {
+  DEFAULT_EMPLOYEE_INFO_LABELS,
+  DEFAULT_EMPLOYEE_INFO_PLACEHOLDERS,
   EMPTY_EMPLOYEE_INFO_FORM,
-  isEmployeeInfoComplete,
+  areRequiredEmployeeInfoFieldsComplete,
+  employeeInfoFieldOptions,
+  hasExplicitEmployeeInfoConfigs,
+  isEmployeeInfoFieldAnalysis,
   requiredEmployeeInfoFields,
+  type EmployeeInfoFieldConfigMap,
 } from '@/lib/enterprise-employee-info';
 import {
   fetchEnterpriseOnboardingProgress,
@@ -43,6 +49,16 @@ const DEFAULT_VISIBLE = [
   'empNo', 'name', 'gender', 'age', 'edu', 'joinDate',
   'dept', 'post', 'category', 'workLoc', 'livingStatus', 'hasFamily',
 ];
+
+const LEGACY_PROFILE_OPTIONS: Record<string, string[]> = {
+  gender: ['男', '女'],
+  age: ['≤22', '23-28', '29-35', '36-45', '46+'],
+  edu: ['大专', '本科', '硕士', '博士', '其他'],
+  category: ['一线业务', '项目管理', '职能支持', '技术研发'],
+  workLoc: ['办公现场', '公司本部', '远程办公'],
+  livingStatus: ['与家人同住', '独居', '单位宿舍', '合租'],
+  hasFamily: ['同城', '异地', '暂无家人'],
+};
 
 const fieldStyle: CSSProperties = {
   width: '100%',
@@ -159,6 +175,7 @@ export function EnterpriseProfileDialog({
   const [notice, setNotice] = useState('');
   const [visibleFields, setVisibleFields] = useState<string[]>(DEFAULT_VISIBLE);
   const [customFields, setCustomFields] = useState<Array<{ id: string; label: string }>>([]);
+  const [fieldConfigs, setFieldConfigs] = useState<EmployeeInfoFieldConfigMap | null>(null);
   const [form, setForm] = useState<Record<string, string>>({ ...EMPTY_EMPLOYEE_INFO_FORM });
   const [progressBase, setProgressBase] = useState<OnboardingProgressSnapshot | null>(null);
 
@@ -178,20 +195,22 @@ export function EnterpriseProfileDialog({
         const fields = Array.isArray(enterprise?.employeeInfoFields)
           ? enterprise.employeeInfoFields.map(String)
           : [];
+        const effectiveFields = fields.length ? fields : DEFAULT_VISIBLE;
         if (fields.length) setVisibleFields(fields);
         const customs = Array.isArray(enterprise?.customEmployeeInfoFields)
           ? enterprise.customEmployeeInfoFields
           : [];
-        if (customs.length) {
-          setCustomFields(
-            customs
-              .filter((f: { id?: string; label?: string }) => f?.id && f?.label)
-              .map((f: { id: string; label: string }) => ({
-                id: String(f.id),
-                label: String(f.label),
-              })),
-          );
-        }
+        setCustomFields(
+          customs
+            .filter((f: { id?: string; label?: string }) => f?.id && f?.label)
+            .map((f: { id: string; label: string }) => ({
+              id: String(f.id),
+              label: String(f.label),
+            })),
+        );
+        setFieldConfigs(
+          normalizeEmployeeInfoFieldConfigs(enterprise?.employeeInfoFieldConfigs, effectiveFields),
+        );
         const basic =
           progress?.basicInfo && typeof progress.basicInfo === 'object'
             ? (progress.basicInfo as Record<string, unknown>)
@@ -227,13 +246,45 @@ export function EnterpriseProfileDialog({
     }
     return DEFAULT_VISIBLE;
   }, [visibleFields]);
-  const show = (id: string) => shown.includes(id);
-  const required = requiredEmployeeInfoFields(visibleFields);
+  const required = requiredEmployeeInfoFields(visibleFields, fieldConfigs);
   const shownCustom = customFields.filter((f) => visibleFields.includes(f.id));
-  const canSave = isEmployeeInfoComplete(form, visibleFields);
+  const canSave = areRequiredEmployeeInfoFieldsComplete(form, visibleFields, fieldConfigs);
+  const explicitConfigs = hasExplicitEmployeeInfoConfigs(fieldConfigs);
 
   const set = (key: string, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const renderControl = (fieldId: string, label: string) => {
+    const rawValue = form[fieldId] || '';
+    if (explicitConfigs) {
+      if (isEmployeeInfoFieldAnalysis(fieldId, fieldConfigs)) {
+        const options = employeeInfoFieldOptions(fieldId, fieldConfigs);
+        const selectValue = options.includes(rawValue) ? rawValue : '';
+        return <Select value={selectValue} onChange={(v) => set(fieldId, v)} options={options} />;
+      }
+      if (fieldId === 'joinDate') {
+        return <input type="date" value={rawValue} onChange={(e) => set(fieldId, e.target.value)} style={fieldStyle} />;
+      }
+      return (
+        <input
+          value={rawValue}
+          placeholder={DEFAULT_EMPLOYEE_INFO_PLACEHOLDERS[fieldId] || `请输入${label}`}
+          onChange={(e) => set(fieldId, e.target.value)}
+          style={fieldStyle}
+        />
+      );
+    }
+    if (fieldId === 'edu') {
+      return <Select value={rawValue} onChange={(v) => set(fieldId, v)} options={LEGACY_PROFILE_OPTIONS.edu} />;
+    }
+    if (fieldId === 'joinDate') {
+      return <input type="date" value={rawValue} onChange={(e) => set(fieldId, e.target.value)} style={fieldStyle} />;
+    }
+    if (fieldId in LEGACY_PROFILE_OPTIONS) {
+      return <SegmentedControl options={LEGACY_PROFILE_OPTIONS[fieldId]} value={rawValue} onChange={(v) => set(fieldId, v)} primary={primary} />;
+    }
+    return <input value={rawValue} onChange={(e) => set(fieldId, e.target.value)} style={fieldStyle} />;
   };
 
   const handleSave = async () => {
@@ -380,73 +431,17 @@ export function EnterpriseProfileDialog({
           ) : (
             <div style={{ display: 'grid', gap: 18 }}>
               <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                {show('empNo') && (
-                  <FormField label="工号" required={required.includes('empNo')}>
-                    <input value={form.empNo || ''} onChange={(e) => set('empNo', e.target.value)} style={fieldStyle} />
-                  </FormField>
-                )}
-                {show('name') && (
-                  <FormField label="姓名" required={required.includes('name')}>
-                    <input value={form.name || ''} onChange={(e) => set('name', e.target.value)} style={fieldStyle} />
-                  </FormField>
-                )}
-                {show('gender') && (
-                  <FormField label="性别" required={required.includes('gender')}>
-                    <SegmentedControl options={['男', '女']} value={form.gender || ''} onChange={(v) => set('gender', v)} primary={primary} />
-                  </FormField>
-                )}
-                {show('age') && (
-                  <FormField label="年龄" required={required.includes('age')}>
-                    <SegmentedControl options={['≤22', '23-28', '29-35', '36-45', '46+']} value={form.age || ''} onChange={(v) => set('age', v)} primary={primary} />
-                  </FormField>
-                )}
-                {show('edu') && (
-                  <FormField label="学历">
-                    <Select value={form.edu || ''} onChange={(v) => set('edu', v)} options={['大专', '本科', '硕士', '博士', '其他']} />
-                  </FormField>
-                )}
-                {show('joinDate') && (
-                  <FormField label="到岗日期">
-                    <input type="date" value={form.joinDate || ''} onChange={(e) => set('joinDate', e.target.value)} style={fieldStyle} />
-                  </FormField>
-                )}
-                {show('dept') && (
-                  <FormField label="所属部门" required={required.includes('dept')}>
-                    <input value={form.dept || ''} onChange={(e) => set('dept', e.target.value)} style={fieldStyle} />
-                  </FormField>
-                )}
-                {show('post') && (
-                  <FormField label="岗位" required={required.includes('post')}>
-                    <input value={form.post || ''} onChange={(e) => set('post', e.target.value)} style={fieldStyle} />
-                  </FormField>
-                )}
-                {show('category') && (
-                  <FormField label="岗位类别" required={required.includes('category')}>
-                    <SegmentedControl options={['一线业务', '项目管理', '职能支持', '技术研发']} value={form.category || ''} onChange={(v) => set('category', v)} primary={primary} />
-                  </FormField>
-                )}
-                {show('workLoc') && (
-                  <FormField label="工作地" required={required.includes('workLoc')}>
-                    <SegmentedControl options={['办公现场', '公司本部', '远程办公']} value={form.workLoc || ''} onChange={(v) => set('workLoc', v)} primary={primary} />
-                  </FormField>
-                )}
-                {show('livingStatus') && (
-                  <FormField label="居住状况">
-                    <SegmentedControl options={['与家人同住', '独居', '单位宿舍', '合租']} value={form.livingStatus || ''} onChange={(v) => set('livingStatus', v)} primary={primary} />
-                  </FormField>
-                )}
-                {show('hasFamily') && (
-                  <FormField label="是否与家人异地">
-                    <SegmentedControl options={['同城', '异地', '暂无家人']} value={form.hasFamily || ''} onChange={(v) => set('hasFamily', v)} primary={primary} />
-                  </FormField>
-                )}
+                {shown.map((fieldId) => {
+                  const label = DEFAULT_EMPLOYEE_INFO_LABELS[fieldId] || fieldId;
+                  return (
+                    <FormField key={fieldId} label={label} required={required.includes(fieldId)}>
+                      {renderControl(fieldId, label)}
+                    </FormField>
+                  );
+                })}
                 {shownCustom.map((field) => (
-                  <FormField key={field.id} label={field.label}>
-                    <input
-                      value={form[field.id] || ''}
-                      onChange={(e) => set(field.id, e.target.value)}
-                      style={fieldStyle}
-                    />
+                  <FormField key={field.id} label={field.label} required={required.includes(field.id)}>
+                    {renderControl(field.id, field.label)}
                   </FormField>
                 ))}
               </div>

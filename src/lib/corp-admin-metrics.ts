@@ -272,12 +272,27 @@ export function fieldValue(respondent: Pick<CorpAdminRespondent, "info">, fieldI
 export function groupableFields(fields: CorpAdminField[]): CorpAdminField[] {
   const preferred = ["dept", "workLoc", "category", "post", "age", "gender", "edu", "livingStatus", "hasFamily"];
   const excluded = new Set(["name", "empNo", "joinDate"]);
-  const candidates = fields.filter((field) => !excluded.has(field.id));
-  return [...candidates].sort((left, right) => {
-    const leftIndex = preferred.indexOf(left.id);
-    const rightIndex = preferred.indexOf(right.id);
-    return (leftIndex < 0 ? 99 : leftIndex) - (rightIndex < 0 ? 99 : rightIndex);
-  });
+  const analysisFields = fields.filter((field) => field.enabled && field.analysis);
+  const analysisIds = new Set(analysisFields.map((field) => field.id));
+  const others = fields
+    .filter((field) => !analysisIds.has(field.id) && !excluded.has(field.id))
+    .sort((left, right) => {
+      const leftIndex = preferred.indexOf(left.id);
+      const rightIndex = preferred.indexOf(right.id);
+      return (leftIndex < 0 ? 99 : leftIndex) - (rightIndex < 0 ? 99 : rightIndex);
+    });
+  return [...analysisFields, ...others];
+}
+
+/** 企业站管理后台「群体风险画像」维度：有勾选分析项时展示全部已勾选分析项，否则沿用默认分组字段。 */
+export function portraitGroupFields(
+  fields: CorpAdminField[],
+  hasEmployeeInfoFieldConfigs?: boolean,
+): CorpAdminField[] {
+  const configured = fields.filter((field) => field.enabled && field.analysis);
+  if (configured.length > 0) return configured;
+  if (hasEmployeeInfoFieldConfigs) return [];
+  return groupableFields(fields).slice(0, 4);
 }
 
 export interface GroupBucket<T> {

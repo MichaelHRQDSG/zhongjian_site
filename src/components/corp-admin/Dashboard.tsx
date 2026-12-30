@@ -16,8 +16,8 @@ import {
   followUpStatusOf,
   formatPercent,
   groupRespondents,
-  groupableFields,
   isOpenAlert,
+  portraitGroupFields,
   ratio,
   severityRank,
   type ScopedDataset,
@@ -72,14 +72,21 @@ export default function AdmDashboard({
     [dataset.fields],
   );
 
-  const availableGroupFields = useMemo(() => groupableFields(dataset.fields).slice(0, 4), [dataset.fields]);
+  const availableGroupFields = useMemo(
+    () => portraitGroupFields(dataset.fields, enterprise.hasEmployeeInfoFieldConfigs),
+    [dataset.fields, enterprise.hasEmployeeInfoFieldConfigs],
+  );
   const [groupFieldId, setGroupFieldId] = useState(availableGroupFields[0]?.id || '');
   const activeFieldId = availableGroupFields.some((f) => f.id === groupFieldId)
     ? groupFieldId
     : availableGroupFields[0]?.id || '';
+  const activeField = availableGroupFields.find((f) => f.id === activeFieldId) || null;
+  const groupLimit = activeField?.options?.length
+    ? Math.min(20, Math.max(8, activeField.options.length + 1))
+    : 8;
   const groups = useMemo(
-    () => (activeFieldId ? groupRespondents(scoped.respondents, activeFieldId, 8) : []),
-    [activeFieldId, scoped.respondents],
+    () => (activeFieldId ? groupRespondents(scoped.respondents, activeFieldId, groupLimit) : []),
+    [activeFieldId, groupLimit, scoped.respondents],
   );
 
   const okPct = severity.total > 0 ? `${Math.round((severity.ok / severity.total) * 100)}%` : '0%';

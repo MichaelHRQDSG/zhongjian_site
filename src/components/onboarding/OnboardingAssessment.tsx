@@ -14,8 +14,16 @@ import {
   writeEnterpriseAccountId,
 } from '@/lib/enterprise-auth';
 import {
+  DEFAULT_EMPLOYEE_INFO_PLACEHOLDERS,
   EMPTY_EMPLOYEE_INFO_FORM,
+  areRequiredEmployeeInfoFieldsComplete,
+  employeeInfoFieldOptions,
+  hasExplicitEmployeeInfoConfigs,
   isEmployeeInfoComplete,
+  isEmployeeInfoFieldAnalysis,
+  missingRequiredEmployeeInfoFields,
+  requiredEmployeeInfoFields,
+  type EmployeeInfoFieldConfigMap,
 } from '@/lib/enterprise-employee-info';
 import {
   OnboardingProgressConflictError,
@@ -138,6 +146,7 @@ const OnboardingAssessment = ({
   apiBaseUrl = '',
   employeeInfoFields,
   customEmployeeInfoFields,
+  employeeInfoFieldConfigs,
   hideConsultation = false,
   hideLibrary = false,
   initialEmployeeInfo,
@@ -155,6 +164,7 @@ const OnboardingAssessment = ({
   apiBaseUrl?: string;
   employeeInfoFields?: string[];
   customEmployeeInfoFields?: Array<{ id: string; label: string }>;
+  employeeInfoFieldConfigs?: EmployeeInfoFieldConfigMap | null;
   hideConsultation?: boolean;
   hideLibrary?: boolean;
   initialEmployeeInfo?: { name?: string; empNo?: string };
@@ -231,7 +241,7 @@ const OnboardingAssessment = ({
   const remoteLoadedRef = React.useRef(false);
   const stepRef = React.useRef(step);
   stepRef.current = step;
-  const basicComplete = isEmployeeInfoComplete(basicForm, employeeInfoFields);
+  const basicComplete = isEmployeeInfoComplete(basicForm, employeeInfoFields, employeeInfoFieldConfigs);
 
   const activeScale = React.useMemo(
     () => activeScales.find((s) => s?.id === activeScaleId) || null,
@@ -345,7 +355,7 @@ const OnboardingAssessment = ({
       let restored = normalizeRestorableStep(snap.step);
       // 基本信息已齐：不再停在 welcome/basic，直接进入量表选择
       if (
-        isEmployeeInfoComplete(basicInfo || snap.basicInfo, employeeInfoFields)
+        isEmployeeInfoComplete(basicInfo || snap.basicInfo, employeeInfoFields, employeeInfoFieldConfigs)
         && (!restored || restored === 'welcome' || restored === 'basic')
       ) {
         restored = 'select';
@@ -396,7 +406,7 @@ const OnboardingAssessment = ({
       serverUpdatedAtRef.current = nextUpdatedAt;
     }
     lastRemoteRef.current = snap;
-  }, [employeeInfoFields, normalizeRestorableStep]);
+  }, [employeeInfoFieldConfigs, employeeInfoFields, normalizeRestorableStep]);
 
   const buildProgressPutBody = React.useCallback((overrides = {}) => {
     const nextCompleted = overrides.completedScaleIds || completedScaleIds;
@@ -520,7 +530,7 @@ const OnboardingAssessment = ({
         setBasicForm(localBasic);
         let restored = normalizeRestorableStep(localStorage.getItem(progressKey));
         if (
-          isEmployeeInfoComplete(localBasic, employeeInfoFields)
+          isEmployeeInfoComplete(localBasic, employeeInfoFields, employeeInfoFieldConfigs)
           && (!restored || restored === 'welcome' || restored === 'basic')
         ) {
           restored = 'select';
@@ -577,7 +587,7 @@ const OnboardingAssessment = ({
               remote.exists
               || (remote.completedScaleIds || []).length > 0
               || (remote.submittedReports || []).length > 0
-              || isEmployeeInfoComplete(remote.basicInfo, employeeInfoFields)
+              || isEmployeeInfoComplete(remote.basicInfo, employeeInfoFields, employeeInfoFieldConfigs)
               || (remote.basicInfo && Object.values(remote.basicInfo).some((value) => String(value || '').trim()))
               || (remote.answersByScale && Object.keys(remote.answersByScale).length > 0)
             );
@@ -664,6 +674,7 @@ const OnboardingAssessment = ({
     applyProgressSnapshot,
     basicKey,
     completedKey,
+    employeeInfoFieldConfigs,
     employeeInfoFields,
     normalizeRestorableStep,
     progressKey,
@@ -1351,6 +1362,7 @@ const OnboardingAssessment = ({
             primaryDark={primaryDark}
             visibleFields={employeeInfoFields}
             customFields={customEmployeeInfoFields}
+            fieldConfigs={employeeInfoFieldConfigs}
             form={basicForm}
             setForm={setBasicFormFromUser}
             alreadyConsented={basicComplete}
@@ -1750,19 +1762,42 @@ const ConsentModal = ({ open, onClose, primary }) => {
 };
 
 // ==================== Step 2: 基础信息（含知情同意勾选） ====================
-const DEFAULT_REQUIRED_FIELDS = ['empNo', 'name', 'gender', 'age', 'dept', 'post', 'category', 'workLoc'];
 const DEFAULT_VISIBLE_FIELDS = [
   'empNo', 'name', 'gender', 'age', 'edu', 'joinDate',
   'dept', 'post', 'category', 'workLoc',
   'livingStatus', 'hasFamily',
 ];
 
-const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, customFields, form, setForm, alreadyConsented = false }) => {
+const LEGACY_FIELD_OPTIONS = {
+  gender: ['男', '女'],
+  age: ['≤22', '23-28', '29-35', '36-45', '46+'],
+  edu: ['大专', '本科', '硕士', '博士', '其他'],
+  category: ['一线业务', '项目管理', '职能支持', '技术研发'],
+  workLoc: ['办公现场', '公司本部', '远程办公'],
+  livingStatus: ['与家人同住', '独居', '单位宿舍', '合租'],
+  hasFamily: ['同城', '异地', '暂无家人'],
+};
+
+const StepBasic = ({
+  primary,
+  primaryDark,
+  onNext,
+  onBack,
+  visibleFields,
+  customFields,
+  fieldConfigs,
+  form,
+  setForm,
+  alreadyConsented = false,
+}) => {
   const [consentChecked, setConsentChecked] = React.useState(() => Boolean(alreadyConsented));
   React.useEffect(() => {
     if (alreadyConsented) setConsentChecked(true);
   }, [alreadyConsented]);
   const [consentOpen, setConsentOpen] = React.useState(false);
+  const [showMissing, setShowMissing] = React.useState(false);
+  const [blockedHint, setBlockedHint] = React.useState('');
+
   const shown = Array.isArray(visibleFields) && visibleFields.length > 0
     ? DEFAULT_VISIBLE_FIELDS.filter((id) => visibleFields.includes(id))
     : DEFAULT_VISIBLE_FIELDS;
@@ -1775,11 +1810,92 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
     ? customList.filter((field) => field?.id && visibleFields.includes(field.id))
     : [];
 
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const set = (k, v) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    setBlockedHint('');
+  };
 
-  const required = DEFAULT_REQUIRED_FIELDS.filter((id) => show(id));
-  const isValid = required.every(k => form[k]);
+  const explicitConfigs = hasExplicitEmployeeInfoConfigs(fieldConfigs);
+  const required = requiredEmployeeInfoFields(visibleFields, fieldConfigs);
+  const missingFields = missingRequiredEmployeeInfoFields(form, visibleFields, customList, fieldConfigs);
+  const missingIdSet = new Set(missingFields.map((item) => item.id));
+  const isValid = areRequiredEmployeeInfoFieldsComplete(form, visibleFields, fieldConfigs);
   const canProceed = isValid && consentChecked;
+
+  React.useEffect(() => {
+    if (canProceed) {
+      setShowMissing(false);
+      setBlockedHint('');
+    }
+  }, [canProceed]);
+
+  const handleBlockedNext = () => {
+    setShowMissing(true);
+    if (missingFields.length > 0) {
+      const names = missingFields.slice(0, 4).map((item) => item.label).join('、');
+      const suffix = missingFields.length > 4 ? `等 ${missingFields.length} 项` : '';
+      setBlockedHint(`请先完成必填项：${names}${suffix}${!consentChecked ? '，并勾选同意《知情同意书》' : ''}`);
+      return;
+    }
+    if (!consentChecked) {
+      setBlockedHint('请先勾选同意《知情同意书》后再进入量表作答');
+    }
+  };
+
+  const renderControl = (fieldId, label) => {
+    const rawValue = form[fieldId] == null ? '' : String(form[fieldId]);
+    if (explicitConfigs) {
+      if (isEmployeeInfoFieldAnalysis(fieldId, fieldConfigs)) {
+        const options = employeeInfoFieldOptions(fieldId, fieldConfigs);
+        const selectValue = options.includes(rawValue) ? rawValue : '';
+        return <Select value={selectValue} onChange={(v) => set(fieldId, v)} options={options} />;
+      }
+      if (fieldId === 'joinDate') {
+        return <input type="date" value={rawValue} onChange={(e) => set(fieldId, e.target.value)} style={fieldStyle} />;
+      }
+      return (
+        <input
+          type="text"
+          placeholder={DEFAULT_EMPLOYEE_INFO_PLACEHOLDERS[fieldId] || `请输入${label}`}
+          value={rawValue}
+          onChange={(e) => set(fieldId, e.target.value)}
+          style={fieldStyle}
+        />
+      );
+    }
+    // 兼容历史尚未保存新版逐字段配置的企业链接
+    if (fieldId === 'edu') {
+      return <Select value={rawValue} onChange={(v) => set(fieldId, v)} options={LEGACY_FIELD_OPTIONS.edu} />;
+    }
+    if (fieldId === 'joinDate') {
+      return <input type="date" value={rawValue} onChange={(e) => set(fieldId, e.target.value)} style={fieldStyle} />;
+    }
+    if (fieldId in LEGACY_FIELD_OPTIONS) {
+      return <SegmentedControl options={LEGACY_FIELD_OPTIONS[fieldId]} value={rawValue} onChange={(v) => set(fieldId, v)} primary={primary} />;
+    }
+    return (
+      <input
+        type="text"
+        placeholder={DEFAULT_EMPLOYEE_INFO_PLACEHOLDERS[fieldId] || `请输入${label}`}
+        value={rawValue}
+        onChange={(e) => set(fieldId, e.target.value)}
+        style={fieldStyle}
+      />
+    );
+  };
+
+  const renderField = (fieldId, label) => (
+    <FormField
+      key={fieldId}
+      label={label}
+      required={required.includes(fieldId)}
+      missing={showMissing && missingIdSet.has(fieldId)}
+    >
+      {renderControl(fieldId, label)}
+    </FormField>
+  );
+
+  const lifeHasRequired = required.includes('livingStatus') || required.includes('hasFamily');
 
   return (
     <div style={{ maxWidth: 820, margin: '0 auto' }}>
@@ -1793,39 +1909,15 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
       <div className="gxa-consent-card" style={{ background: '#fff', borderRadius: 8, padding: 40, marginTop: 32, boxShadow: '0 2px 20px rgba(15,46,95,.04)' }}>
         {showPersonal && (
           <>
-        <FormGroupTitle primary={primary} icon="edit">个人信息</FormGroupTitle>
+            <FormGroupTitle primary={primary} icon="edit">个人信息</FormGroupTitle>
             <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              {show('empNo') && (
-                <FormField label="工号" required={required.includes('empNo')}>
-            <input type="text" placeholder="例如 CSCEC-3B-20260901" value={form.empNo} onChange={e => set('empNo', e.target.value)} style={fieldStyle}/>
-          </FormField>
-              )}
-              {show('name') && (
-                <FormField label="姓名" required={required.includes('name')}>
-            <input type="text" placeholder="请输入真实姓名" value={form.name} onChange={e => set('name', e.target.value)} style={fieldStyle}/>
-          </FormField>
-              )}
-              {show('gender') && (
-                <FormField label="性别" required={required.includes('gender')}>
-            <SegmentedControl options={['男', '女']} value={form.gender} onChange={v => set('gender', v)} primary={primary}/>
-          </FormField>
-              )}
-              {show('age') && (
-                <FormField label="年龄" required={required.includes('age')}>
-            <SegmentedControl options={['≤22', '23-28', '29-35', '36-45', '46+']} value={form.age} onChange={v => set('age', v)} primary={primary}/>
-          </FormField>
-              )}
-              {show('edu') && (
-          <FormField label="学历">
-            <Select value={form.edu} onChange={v => set('edu', v)} options={['大专', '本科', '硕士', '博士', '其他']}/>
-          </FormField>
-              )}
-              {show('joinDate') && (
-                <FormField label="到岗日期">
-            <input type="date" value={form.joinDate} onChange={e => set('joinDate', e.target.value)} style={fieldStyle}/>
-          </FormField>
-              )}
-        </div>
+              {show('empNo') && renderField('empNo', '工号')}
+              {show('name') && renderField('name', '姓名')}
+              {show('gender') && renderField('gender', '性别')}
+              {show('age') && renderField('age', '年龄')}
+              {show('edu') && renderField('edu', '学历')}
+              {show('joinDate') && renderField('joinDate', '入职日期')}
+            </div>
           </>
         )}
 
@@ -1833,47 +1925,26 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
           <>
             <FormGroupTitle primary={primary} icon="building" style={{ marginTop: showPersonal ? 32 : 0 }}>岗位信息</FormGroupTitle>
             <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              {show('dept') && (
-                <FormField label="所属部门" required={required.includes('dept')}>
-                  <input type="text" placeholder="例如 人力资源部 / 产品研发部" value={form.dept} onChange={e => set('dept', e.target.value)} style={fieldStyle}/>
-          </FormField>
-              )}
-              {show('post') && (
-                <FormField label="岗位" required={required.includes('post')}>
-                  <input type="text" placeholder="例如 产品经理 / 行政专员" value={form.post} onChange={e => set('post', e.target.value)} style={fieldStyle}/>
-          </FormField>
-              )}
-              {show('category') && (
-                <FormField label="岗位类别" required={required.includes('category')}>
-                  <SegmentedControl options={['一线业务', '项目管理', '职能支持', '技术研发']} value={form.category} onChange={v => set('category', v)} primary={primary}/>
-          </FormField>
-              )}
-              {show('workLoc') && (
-                <FormField label="工作地" required={required.includes('workLoc')}>
-                  <SegmentedControl options={['办公现场', '公司本部', '远程办公']} value={form.workLoc} onChange={v => set('workLoc', v)} primary={primary}/>
-          </FormField>
-              )}
-        </div>
+              {show('dept') && renderField('dept', '所属部门')}
+              {show('post') && renderField('post', '岗位')}
+              {show('category') && renderField('category', '岗位类别')}
+              {show('workLoc') && renderField('workLoc', '工作地')}
+            </div>
           </>
         )}
 
         {showLife && (
           <>
             <FormGroupTitle primary={primary} icon="heart" style={{ marginTop: (showPersonal || showJob) ? 32 : 0 }}>
-              生活情况 <span style={{ fontSize: 11, color: '#8B96A8', fontWeight: 400, marginLeft: 8 }}>选填 · 用于识别支持系统</span>
+              生活情况{' '}
+              <span style={{ fontSize: 11, color: '#8B96A8', fontWeight: 400, marginLeft: 8 }}>
+                {lifeHasRequired ? '用于识别支持系统' : '选填 · 用于识别支持系统'}
+              </span>
             </FormGroupTitle>
             <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              {show('livingStatus') && (
-          <FormField label="居住状况">
-                  <SegmentedControl options={['与家人同住', '独居', '单位宿舍', '合租']} value={form.livingStatus} onChange={v => set('livingStatus', v)} primary={primary}/>
-          </FormField>
-              )}
-              {show('hasFamily') && (
-          <FormField label="是否与家人异地">
-            <SegmentedControl options={['同城', '异地', '暂无家人']} value={form.hasFamily} onChange={v => set('hasFamily', v)} primary={primary}/>
-          </FormField>
-              )}
-        </div>
+              {show('livingStatus') && renderField('livingStatus', '居住状况')}
+              {show('hasFamily') && renderField('hasFamily', '是否与家人异地')}
+            </div>
           </>
         )}
 
@@ -1883,18 +1954,8 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
               自定义字段
             </FormGroupTitle>
             <div className="gxa-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-              {shownCustom.map((field) => (
-                <FormField key={field.id} label={field.label}>
-                  <input
-                    type="text"
-                    placeholder={`请输入${field.label}`}
-                    value={form[field.id] || ''}
-                    onChange={e => set(field.id, e.target.value)}
-                    style={fieldStyle}
-                  />
-                </FormField>
-              ))}
-      </div>
+              {shownCustom.map((field) => renderField(field.id, field.label))}
+            </div>
           </>
         )}
 
@@ -1921,14 +1982,17 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
               display: 'flex', alignItems: 'flex-start', gap: 12, cursor: 'pointer',
               padding: 16, background: consentChecked ? `${primary}08` : '#FBFAF7',
               borderRadius: 6,
-              border: consentChecked ? `1.5px solid ${primary}40` : '1.5px solid transparent',
+              border: consentChecked ? `1.5px solid ${primary}40` : (showMissing && !consentChecked ? '1.5px solid #EFA8A2' : '1.5px solid transparent'),
               transition: 'all .2s',
             }}
           >
             <input
               type="checkbox"
               checked={consentChecked}
-              onChange={(e) => setConsentChecked(e.target.checked)}
+              onChange={(e) => {
+                setConsentChecked(e.target.checked);
+                setBlockedHint('');
+              }}
               style={{ width: 18, height: 18, marginTop: 2, accentColor: primary, flexShrink: 0 }}
             />
             <div style={{ fontSize: 14, color: '#0F2E5F', lineHeight: 1.7 }}>
@@ -1950,15 +2014,26 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
         </div>
       </div>
 
-      <StepActions onBack={onBack} onNext={onNext} nextDisabled={!canProceed} primary={primary} nextLabel="进入量表作答 →"/>
+      <StepActions
+        onBack={onBack}
+        onNext={onNext}
+        onBlockedNext={handleBlockedNext}
+        nextDisabled={!canProceed}
+        primary={primary}
+        nextLabel="进入量表作答 →"
+      />
 
-      {!canProceed && (
+      {blockedHint ? (
+        <div role="alert" style={{ textAlign: 'center', marginTop: 12, fontSize: 13, color: '#B42318', fontWeight: 500 }}>
+          {blockedHint}
+        </div>
+      ) : !canProceed ? (
         <div style={{ textAlign: 'center', marginTop: 12, fontSize: 12, color: '#8B96A8' }}>
           {!isValid && required.length > 0 ? '请完成所有带 * 的必填项' : null}
           {!isValid && required.length > 0 && !consentChecked ? '，并' : null}
           {!consentChecked ? '勾选同意《知情同意书》后继续' : null}
         </div>
-      )}
+      ) : null}
 
       <ConsentModal open={consentOpen} onClose={() => setConsentOpen(false)} primary={primary}/>
     </div>
@@ -3689,10 +3764,22 @@ const FormGroupTitle = ({ children, primary, icon, style = {} }) => (
   </div>
 );
 
-const FormField = ({ label, required, children }) => (
-  <div>
-    <label style={{ display: 'block', fontSize: 13, color: '#4A5A78', marginBottom: 6, fontWeight: 500 }}>
-      {label}{required && <span style={{ color: '#C8161D', marginLeft: 2 }}>*</span>}
+const FormField = ({ label, required, missing = false, children }) => (
+  <div
+    style={missing ? {
+      padding: 8,
+      margin: -8,
+      borderRadius: 6,
+      background: '#FFF8F7',
+      border: '1px solid #F0B6B1',
+    } : undefined}
+  >
+    <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, color: missing ? '#B42318' : '#4A5A78', marginBottom: 6, fontWeight: 500 }}>
+      <span>{label}</span>
+      {required && <span style={{ color: '#C8161D' }}>*</span>}
+      {missing && (
+        <span style={{ marginLeft: 'auto', fontSize: 11, color: '#B42318', fontWeight: 600 }}>请填写</span>
+      )}
     </label>
     {children}
   </div>
@@ -3727,7 +3814,7 @@ const SegmentedControl = ({ options, value, onChange, primary }) => (
 );
 
 const Select = ({ value, onChange, options }) => (
-  <select value={value} onChange={e => onChange(e.target.value)} style={{ ...fieldStyle, appearance: 'none', backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234A5A78\' stroke-width=\'2\'%3E%3Cpath d=\'M6 9l6 6 6-6\'/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 14px center', paddingRight: 36 }}>
+  <select value={value || ''} onChange={e => onChange(e.target.value)} style={{ ...fieldStyle, appearance: 'none', backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 24 24\' fill=\'none\' stroke=\'%234A5A78\' stroke-width=\'2\'%3E%3Cpath d=\'M6 9l6 6 6-6\'/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 14px center', paddingRight: 36 }}>
     <option value="">请选择</option>
     {options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
   </select>

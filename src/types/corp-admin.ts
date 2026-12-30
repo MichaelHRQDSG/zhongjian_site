@@ -17,6 +17,7 @@ export interface CorpAdminEnterpriseMeta {
   personnelEmployeeCount: number;
   personnelAdminCount: number;
   hideLibrary: boolean;
+  hasEmployeeInfoFieldConfigs?: boolean;
 }
 
 export interface CorpAdminField {
@@ -24,6 +25,9 @@ export interface CorpAdminField {
   label: string;
   group: string;
   enabled: boolean;
+  analysis?: boolean;
+  required?: boolean;
+  options?: string[];
 }
 
 export interface CorpAdminAssessmentDimension {

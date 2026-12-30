@@ -3,6 +3,10 @@ import {
   resolveBrowserApiBaseUrl,
   resolvePublicBaseUrl,
 } from "@/lib/backend-env";
+import type {
+  EmployeeInfoFieldConfig,
+  EmployeeInfoFieldConfigMap,
+} from "@/lib/enterprise-employee-info";
 import type { VisualAssessmentInput } from "@/lib/report-visual-model";
 import {
   normalizeDemographicQuestions,
@@ -116,6 +120,8 @@ export interface EnterpriseAssessmentPayload extends SiteBranding {
   employeeInfoFields?: string[];
   /** 仅当前企业新增的字段定义，未勾选的不会出现在 employeeInfoFields 里 */
   customEmployeeInfoFields?: CustomEmployeeInfoField[];
+  /** 员工信息逐字段配置：分析项（含自定义下拉选项）与必填项 */
+  employeeInfoFieldConfigs?: EmployeeInfoFieldConfigMap | null;
   articles?: unknown;
   assessments: Array<EnterpriseAssessmentReportStructure & {
     id: string;
@@ -247,6 +253,39 @@ export function resolveEmployeeInfoFields(payload?: {
   ];
 }
 
+export function normalizeEmployeeInfoFieldConfigs(
+  raw: unknown,
+  allowedIds: string[],
+): EmployeeInfoFieldConfigMap | null {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const allowed = new Set(allowedIds);
+  const result: EmployeeInfoFieldConfigMap = {};
+  for (const [rawId, rawCfg] of Object.entries(raw as Record<string, unknown>)) {
+    const fieldId = String(rawId || "").trim();
+    if (!fieldId || !allowed.has(fieldId) || !rawCfg || typeof rawCfg !== "object" || Array.isArray(rawCfg)) {
+      continue;
+    }
+    const record = rawCfg as Record<string, unknown>;
+    const rawOptions = Array.isArray(record.options) ? record.options : [];
+    const seen = new Set<string>();
+    const options: string[] = [];
+    for (const item of rawOptions) {
+      const text = String(item || "").trim().slice(0, 60);
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      options.push(text);
+      if (options.length >= 50) break;
+    }
+    const analysis = Boolean(record.analysis) && options.length > 0;
+    const required = Boolean(record.required);
+    if (!analysis && !required) continue;
+    result[fieldId] = { analysis, required, options: analysis ? options : [] } satisfies EmployeeInfoFieldConfig;
+  }
+  return result;
+}
+
 const API_BASE_URL = resolveApiBaseUrl({ preferAssessment: true });
 /** 浏览器可访问的静态/公网前缀（勿用 127.0.0.1） */
 const PUBLIC_BASE_URL = resolvePublicBaseUrl();
@@ -371,11 +410,17 @@ export async function fetchEnterpriseAssessments(slug: string) {
     const payload = unwrapPayload<EnterpriseAssessmentPayload>(raw);
     if (!payload?.slug && !payload?.assessments) return undefined;
     const branding = normalizeBranding(payload);
+    const resolvedEmployeeInfoFields = resolveEmployeeInfoFields(payload);
+    const normalizedCustomFields = normalizeCustomEmployeeInfoFields(payload.customEmployeeInfoFields);
     return {
       ...payload,
       ...branding,
-      employeeInfoFields: resolveEmployeeInfoFields(payload),
-      customEmployeeInfoFields: normalizeCustomEmployeeInfoFields(payload.customEmployeeInfoFields),
+      employeeInfoFields: resolvedEmployeeInfoFields,
+      customEmployeeInfoFields: normalizedCustomFields,
+      employeeInfoFieldConfigs: normalizeEmployeeInfoFieldConfigs(
+        payload.employeeInfoFieldConfigs,
+        resolvedEmployeeInfoFields,
+      ),
       assessments: Array.isArray(payload.assessments) ? payload.assessments : [],
     } as EnterpriseAssessmentPayload;
   } catch (error) {

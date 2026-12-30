@@ -50,6 +50,7 @@ export default async function EnterpriseOnboardingPage({
       scales={toOnboardingScales(payload)}
       employeeInfoFields={payload.employeeInfoFields}
       customEmployeeInfoFields={payload.customEmployeeInfoFields}
+      employeeInfoFieldConfigs={payload.employeeInfoFieldConfigs}
       hideConsultation={Boolean(payload.hideConsultation)}
       hideLibrary={Boolean(payload.hideLibrary)}
       initialEmployeeInfo={sessionPrefill}
