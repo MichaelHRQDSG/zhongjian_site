@@ -1483,7 +1483,7 @@ const OnbHeader = ({ primary, primaryDark, step, companyName, siteName, logoUrl,
         <div className="gxa-onb-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0 }}>
           <div className="gxa-onb-header-meta" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#4A5A78' }}>
             <Icon name="lock" size={14} color={primary}/>
-            <span>结果严格保密，不影响录用与晋升</span>
+            <span>结果严格保密</span>
           </div>
           <a href={homeHref} className="gxa-onb-header-exit" style={{ fontSize: 13, color: '#4A5A78', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
             退出
@@ -1807,7 +1807,7 @@ const StepBasic = ({ primary, primaryDark, onNext, onBack, visibleFields, custom
               )}
               {show('gender') && (
                 <FormField label="性别" required={required.includes('gender')}>
-            <SegmentedControl options={['男', '女', '不愿透露']} value={form.gender} onChange={v => set('gender', v)} primary={primary}/>
+            <SegmentedControl options={['男', '女']} value={form.gender} onChange={v => set('gender', v)} primary={primary}/>
           </FormField>
               )}
               {show('age') && (

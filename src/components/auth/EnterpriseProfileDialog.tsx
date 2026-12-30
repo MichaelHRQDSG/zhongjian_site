@@ -392,7 +392,7 @@ export function EnterpriseProfileDialog({
                 )}
                 {show('gender') && (
                   <FormField label="性别" required={required.includes('gender')}>
-                    <SegmentedControl options={['男', '女', '不愿透露']} value={form.gender || ''} onChange={(v) => set('gender', v)} primary={primary} />
+                    <SegmentedControl options={['男', '女']} value={form.gender || ''} onChange={(v) => set('gender', v)} primary={primary} />
                   </FormField>
                 )}
                 {show('age') && (
